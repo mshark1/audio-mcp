@@ -172,16 +172,17 @@ def level_stats(audio: Audio) -> dict:
         peak = max(peak, float(mag[: b - a].max()))
         sumsq += float(np.sum(np.square(blk[: b - a], dtype=np.float64)))
         colsum += blk[: b - a].sum(axis=0, dtype=np.float64)
-        full = (mag >= 0.999).any(axis=1)
-        clipped.append(a + np.flatnonzero(full[:-1] & full[1:])[: b - a])
+        full = mag >= 0.999
+        clipped.append(a + np.flatnonzero((full[:-1] & full[1:]).any(axis=1))[: b - a])
     clipped_idx = np.concatenate(clipped)
     clipped_idx = clipped_idx[clipped_idx < n - 1]
     events = [g for g in np.split(clipped_idx, np.flatnonzero(np.diff(clipped_idx) > sr * 0.01) + 1) if g.size]
     flat_top = 0
     if 0.1 < peak < 0.999:  # clipped earlier, then turned down: runs of 3 samples stuck at the peak
         for a, b, c in _chunks(n, extra=2):
-            near = (np.abs(x[a:c]) >= peak * 0.9995).any(axis=1)
-            flat_top += int(np.count_nonzero((near[2:] & near[1:-1] & near[:-2])[: b - a]))
+            near = np.abs(x[a:c]) >= peak * 0.9995
+            runs = (near[2:] & near[1:-1] & near[:-2]).any(axis=1)
+            flat_top += int(np.count_nonzero(runs[: b - a]))
     ms = sumsq / (n * x.shape[1])
     lufs = loudness.integrated_loudness(x, sr)
     rms_db = float(pow_db(ms))

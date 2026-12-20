@@ -54,6 +54,19 @@ def test_chord_flagged_as_polyphonic(tmp_path):
     )
 
 
+@pytest.mark.parametrize("peak, key", [(1.0, "clipped_samples"), (0.5, "flat_top_samples")])
+def test_peak_runs_must_stay_in_one_channel(tmp_path, peak, key):
+    x = np.zeros((SR, 2))
+    x[100:106:2, 0] = peak
+    x[101:106:2, 1] = peak
+    path = write(tmp_path / "alternating.wav", x)
+    assert server.audio_analyze(path, pitch=False, rhythm=False)["levels"][key] == 0
+
+    x[200:203, :] = peak  # coincident runs count once per frame
+    path = write(tmp_path / "together.wav", x)
+    assert server.audio_analyze(path, pitch=False, rhythm=False)["levels"][key] == (2 if peak == 1 else 1)
+
+
 def test_clipping_detected(tmp_path):
     rep = server.audio_analyze(
         write(tmp_path / "clip.wav", np.clip(sine(220, 1.0, 2.0), -1, 1)), pitch=False, rhythm=False
