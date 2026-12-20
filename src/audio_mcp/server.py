@@ -134,9 +134,11 @@ def audio_events(
     split_on_onsets: bool = True,
 ) -> dict:
     """Split the audio into distinct sound events (hits, notes, words/syllables, SFX layers) and describe each:
-    start/end, level, attack, tonal vs noisy, brightness, pitch and pitch glide. `as_text` gives one line per
-    event, e.g. "0.52-0.81s | -14dB | tonal | bright | A5 glide -12st | sharp attack". Also reports spacing
-    regularity and the sequence of pitches. The threshold adapts to the background level; set threshold_db
+    start/end, level, attack, whether it is held, fades or swells (`decay_db`: level near the end relative to the
+    peak), tonal vs noisy, brightness, pitch and pitch glide. `as_text` gives one line per event, e.g.
+    "0.52-0.81s | -14dB | tonal | bright | glide A5->A4 (-12st, fades 20dB) | sharp attack". Also reports spacing
+    regularity and the sequence of pitches. Quieter repeats at a steady delay are marked "possible echo" (`echo_of`:
+    index of the event repeated; a deliberate repeat can look the same), and `without_echoes` counts the rest. The threshold adapts to the background level; set threshold_db
     (dBFS) to override. split_on_onsets=false keeps continuous sounds (e.g. a sentence) as one event."""
     return events.detect_events(audio_io.load(path, start, end), threshold_db, split_on_onsets)
 
@@ -162,10 +164,11 @@ def audio_transcribe(
 @tool(annotations=READ_ONLY)
 def audio_batch_survey(target: str | list[str], pattern: str = "*") -> dict:
     """Analyze a folder (recursive; filter with a glob `pattern` like "*.wav" or "footstep*") or a list of
-    files, and report how consistent they are: loudness outliers, mixed sample rates/channels/formats,
+    files, and report how consistent they are: loudness outliers, short sounds (up to 10 s) whose loudest moments
+    differ by more than 5 dB, mixed sample rates/channels/formats,
     inconsistent leading silence, files with problems. Includes `suggested_fixes` with ready-to-use
-    operations for audio_batch_process, and a per-file table (including each file's estimated small-speaker
-    loss)."""
+    operations for audio_batch_process (if a fix has `target`, pass that file list instead of the folder), and a
+    per-file table (including each file's estimated small-speaker loss)."""
     return batch.survey(target, pattern)
 
 

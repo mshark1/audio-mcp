@@ -67,8 +67,8 @@ It can also describe sounds and transcribe melodies:
 
 ```
 > audio_events sfx.wav                 # a zap, a noise hit, another hit, a rising chirp
-  0.09-0.36s | -4dB  | tonal | balanced          | glide G#6->B3 (-33st) | sharp attack
-  0.59-0.69s | -16dB | noisy | very bright/harsh | sharp attack
+  0.09-0.36s | -4dB  | tonal | bright            | glide G#6->A#3 (-34st, held) | sharp attack
+  0.59-0.69s | -16dB | noisy | very bright/harsh | sharp attack | held
   ...
 
 > audio_melody melody.wav              # "Mary Had a Little Lamb", transcribed blind
@@ -90,7 +90,7 @@ It can also describe sounds and transcribe melodies:
 | Tool | What it gives the agent |
 |---|---|
 | `audio_analyze` | Peak, true peak, RMS, LUFS loudness, clipping, DC offset, a loudness sparkline, silence and noise floor, stereo correlation/width/balance, band energy, brightness, tonal vs. noisy, strongest frequencies as note names, pitch, onsets, tempo, edge clicks, loop-seam quality, a rough estimate of how much is lost on a small speaker, and an **`issues`** list in plain language with suggested fixes |
-| `audio_events` | Splits audio into distinct sounds and describes each one: timing, level, attack, tonal/noisy, brightness, pitch or glide |
+| `audio_events` | Splits audio into distinct sounds and describes each one: timing, level, attack, whether it holds or fades, tonal/noisy, brightness, pitch or glide. Marks possible echoes |
 | `audio_view` | PNG waveform and/or spectrogram, with an optional pitch overlay. Every column covers its full time span, so short clicks aren't skipped on long files |
 | `audio_timeline` | Level and brightness over time. Streams the file, so it works on recordings of any length |
 | `audio_melody` | Single-line transcription: notes, timings, cents, compact text |
