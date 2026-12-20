@@ -36,6 +36,8 @@ BANDS = (
 )
 SILENCE_DB = -60.0
 PHASE_PROBLEM_CORRELATION = -0.3  # below this, mono playback loses substantial level
+FEW_PARTIALS = 15  # at most this many spectral peaks per frame is a synthetic tone or chord, not a recording
+NOISE_PEAKS = 40  # noise fills every frame with hundreds of small peaks; tones and their overtones stay below this
 LOUDNESS_TARGETS = "typical targets: -14 LUFS music streaming, -16 podcasts/voice, -23 broadcast (EBU R128)"
 
 
@@ -48,6 +50,42 @@ class SpectralProfile:
     power: np.ndarray  # mean power per bin; sums to the signal's mean square
     flatness: np.ndarray  # per frame
     frame_db: np.ndarray  # per frame level
+    noise_db: np.ndarray  # per frame broadband level, read between the partials
+    peaks_60: np.ndarray  # per frame count of spectral peaks within 60 dB of the strongest
+    peaks_80: np.ndarray  # same, within 80 dB
+
+    def few_partials(self) -> bool:
+        """True for a tone, chord or glide made of a few partials, however its spectrum looks when averaged."""
+        active = self.frame_db > max(float(self.frame_db.max()) - 50.0, -70.0)
+        return bool(active.any() and np.median(self.peaks_60[active]) <= FEW_PARTIALS)
+
+    def quiet_noise_db(self) -> float | None:
+        """Broadband noise level in the quietest sounding frames; None if they contain only tones."""
+        active = self.frame_db > max(float(self.frame_db.max()) - 50.0, -70.0)
+        if not active.any():
+            return None
+        quiet = active & (self.frame_db <= np.percentile(self.frame_db[active], 10))
+        if np.median(self.peaks_80[quiet]) <= NOISE_PEAKS:
+            return None
+        return float(np.median(self.noise_db[quiet]))
+
+
+def broadband_level_db(p: np.ndarray, freqs: np.ndarray) -> np.ndarray:
+    """Noise level of each frame of `p` (frames x bins), ignoring tones. Noise bins are exponentially distributed,
+    so in each octave the 25th percentile, which falls between the partials, gives the mean: q25 = -ln(0.75) mean.
+
+    A low octave has so few bins that one strong tone can fill it. Real noise slopes gently (brown: 3 dB per octave),
+    so an octave more than 12 dB above the next higher one is a tone and is capped there."""
+    total = np.zeros(len(p))
+    above = np.full(len(p), np.inf)
+    edges = np.concatenate(([20.0], 62.5 * 2.0 ** np.arange(10)))
+    for lo, hi in reversed(list(zip(edges[:-1], edges[1:]))):
+        band = p[:, (freqs >= lo) & (freqs < hi)]
+        if band.shape[1] >= 4:
+            level = np.percentile(band, 25, axis=1) / -np.log(0.75) * band.shape[1]
+            above = np.minimum(level, above * 10**1.2)
+            total += above
+    return pow_db(total)
 
 
 def spectral_profile(mono, sr: int, n_fft: int = 8192, hop: int = 2048) -> SpectralProfile:
@@ -56,14 +94,28 @@ def spectral_profile(mono, sr: int, n_fft: int = 8192, hop: int = 2048) -> Spect
     scale = 2.0 / (n_fft * np.sum(window**2))
     total = np.zeros(len(freqs))
     count = 0
-    flat, level = [], []
+    flat, level, noise, peaks_60, peaks_80 = [], [], [], [], []
     for _, mag in stft_chunks(mono, n_fft, hop):
         p = mag.astype(np.float64) ** 2 * scale
         total += p.sum(axis=0)
         count += len(p)
         level.append(pow_db(p.sum(axis=1)))
         flat.append(octave_flatness(p, freqs))
-    return SpectralProfile(freqs, total / max(count, 1), np.concatenate(flat), np.concatenate(level))
+        noise.append(broadband_level_db(p, freqs))
+        # A peak is the largest bin among its 5 neighbours on each side, which skips the window's sidelobes.
+        is_peak = mag == ndimage.maximum_filter1d(mag, 11, axis=1)
+        top = mag.max(axis=1, keepdims=True)
+        peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3), axis=1))
+        peaks_80.append(np.count_nonzero(is_peak & (mag > top * 1e-4), axis=1))
+    return SpectralProfile(
+        freqs,
+        total / max(count, 1),
+        np.concatenate(flat),
+        np.concatenate(level),
+        np.concatenate(noise),
+        np.concatenate(peaks_60),
+        np.concatenate(peaks_80),
+    )
 
 
 def band_levels_db(profile: SpectralProfile) -> dict:
@@ -161,6 +213,40 @@ def _chunks(n: int, extra: int = 0):
         yield a, b, min(n, b + extra)
 
 
+def flat_top_samples(x: np.ndarray, peak: float) -> int:
+    """Frames in a run of 3 or more samples stuck at the peak in one channel, as clipping leaves behind.
+
+    The crest of a clean low tone is also flat for a few samples, but it is round: the crest gets wider when
+    measured further below the peak (like the square root of the depth), while a clipped plateau has steep sides and
+    barely widens. So each crest is measured at three depths, and round ones don't count."""
+    n, a, count = len(x), 0, 0
+    while a < n:
+        b = min(n, a + CHUNK)
+        block = np.abs(x[a:b])
+        if b < n:  # end the block between crests so that none is cut in two
+            between = np.flatnonzero((block < peak * 0.992).all(axis=1))
+            if between.size:
+                b = a + int(between[-1]) + 1
+                block = block[: b - a]
+        stuck = np.zeros(len(block), dtype=bool)
+        for c in range(x.shape[1]):
+            at_peak, mid, crest = (block[:, c] >= peak * depth for depth in (0.9995, 0.998, 0.992))
+            edges = np.flatnonzero(np.diff(np.concatenate(([False], crest, [False]))))
+            start, stop = edges[::2], edges[1::2]
+            n_peak, n_mid = (
+                np.diff(np.concatenate(([0], np.cumsum(m)))[np.stack([start, stop])], axis=0)[0] for m in (at_peak, mid)
+            )
+            width = stop - start
+            # A round crest is at least 2x (peak to crest) and 1.4x (mid to crest) wider, even a very flat one.
+            clipped = (width < 1.75 * n_peak) | (width < 1.3 * n_mid)
+            steep = np.repeat(clipped, width)
+            at_peak[np.flatnonzero(crest)[~steep]] = False
+            stuck[2:] |= at_peak[2:] & at_peak[1:-1] & at_peak[:-2]
+        count += int(np.count_nonzero(stuck))
+        a = b
+    return count
+
+
 def level_stats(audio: Audio) -> dict:
     x, sr = audio.samples, audio.sr
     n = len(x)
@@ -177,12 +263,7 @@ def level_stats(audio: Audio) -> dict:
     clipped_idx = np.concatenate(clipped)
     clipped_idx = clipped_idx[clipped_idx < n - 1]
     events = [g for g in np.split(clipped_idx, np.flatnonzero(np.diff(clipped_idx) > sr * 0.01) + 1) if g.size]
-    flat_top = 0
-    if 0.1 < peak < 0.999:  # clipped earlier, then turned down: runs of 3 samples stuck at the peak
-        for a, b, c in _chunks(n, extra=2):
-            near = np.abs(x[a:c]) >= peak * 0.9995
-            runs = (near[2:] & near[1:-1] & near[:-2]).any(axis=1)
-            flat_top += int(np.count_nonzero(runs[: b - a]))
+    flat_top = flat_top_samples(x, peak) if 0.1 < peak < 0.999 else 0  # clipped earlier, then turned down
     ms = sumsq / (n * x.shape[1])
     lufs = loudness.integrated_loudness(x, sr)
     rms_db = float(pow_db(ms))
@@ -405,7 +486,7 @@ def edge_stats(audio: Audio) -> dict:
 # ---------------------------------------------------------------- issues
 
 
-def find_issues(rep: dict) -> list[dict]:
+def find_issues(rep: dict, profile: SpectralProfile) -> list[dict]:
     issues = []
 
     def add(severity, message):
@@ -445,10 +526,13 @@ def find_issues(rep: dict) -> list[dict]:
         for key, label in (("leading_s", "leading"), ("trailing_s", "trailing")):
             if si.get(key, 0) >= 0.5:
                 add("info", f"{si[key]}s of {label} silence (trim_silence removes it).")
-        if si.get("noise_floor_dbfs", -120) > -50 and si.get("loud_level_dbfs", 0) - si.get("noise_floor_dbfs", 0) < 40:
+        floor = si.get("noise_floor_dbfs", -120)
+        # With no quiet passage `floor` is the level of the sound itself, so look for noise between its partials.
+        noise = profile.quiet_noise_db() if floor > -50 and si.get("loud_level_dbfs", 0) - floor < 40 else None
+        if noise is not None and noise > -55:
             add(
                 "info",
-                f"Noise floor around {si['noise_floor_dbfs']} dBFS in the quietest parts; hiss or background noise may be audible.",
+                f"Noise floor around {floor if noise > floor - 6 else r(noise, 1)} dBFS in the quietest parts; hiss or background noise may be audible.",
             )
 
     st = rep.get("stereo")
@@ -483,6 +567,7 @@ def find_issues(rep: dict) -> list[dict]:
         and rep["sample_rate"] >= 44100
         and 1000 < upper < 15500
         and sp.get("brightness") not in ("very dark", "dark/warm")
+        and not profile.few_partials()  # a pure tone simply has nothing higher up
     ):
         add("info", f"Almost no content above {upper / 1000:.1f} kHz; could be a low-bitrate or upsampled source.")
 
@@ -527,7 +612,7 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     if rhythm:
         rep["rhythm"] = rhythm_stats(mono, audio.sr, audio.offset)
     rep["edges"] = edge_stats(audio)
-    rep["issues"] = find_issues(rep)
+    rep["issues"] = find_issues(rep, profile)
     return rep, profile
 
 

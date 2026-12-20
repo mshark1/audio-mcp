@@ -160,9 +160,11 @@ def audio_transcribe(
 @tool(annotations=READ_ONLY)
 def audio_batch_survey(target: str | list[str], pattern: str = "*") -> dict:
     """Analyze a folder (recursive; filter with a glob `pattern` like "*.wav" or "footstep*") or a list of
-    files, and report how consistent they are: loudness outliers, mixed sample rates/channels/formats,
+    files, and report how consistent they are: loudness outliers, short sounds (up to 10 s) whose loudest moments
+    differ by more than 5 dB, mixed sample rates/channels/formats,
     inconsistent leading silence, files with problems. Includes `suggested_fixes` with ready-to-use
-    operations for audio_batch_process, and a per-file table."""
+    operations for audio_batch_process (if a fix has `target`, pass that file list instead of the folder), and a
+    per-file table."""
     return batch.survey(target, pattern)
 
 
