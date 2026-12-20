@@ -59,7 +59,9 @@ def test_smooth_glide_is_one_event(tmp_path, f0, f1, dur):
 
 def test_harmonic_glide_is_one_event(tmp_path):
     x = sum(tone(200 * k, 600 * k, 0.6) / k for k in range(1, 6))
-    assert events(tmp_path, x)["event_count"] == 1
+    out = events(tmp_path, x)
+    assert out["event_count"] == 1
+    assert out["events"][0]["character"] == "tonal"  # over its whole length the sweep fills the spectrum like noise
 
 
 def test_vibrato_is_one_event(tmp_path):
@@ -191,3 +193,98 @@ def test_level_shape_ignores_the_next_hit(tmp_path):
     out = events(tmp_path, hits([(0, 880, 0.2), (0.4, 880, 0.2)], total=0.8))
     for ev in out["events"]:
         assert ev["decay_db"] == pytest.approx(-20 * np.log10(np.e) * 8 * 0.4, abs=2.5)
+
+
+# ---------------------------------------------------------------- echoes
+
+
+def ping(hz=1400, decay=25, amp=0.2):
+    t = np.arange(SR // 2) / SR
+    return amp * np.sin(2 * np.pi * hz * t) * np.exp(-decay * t)
+
+
+def place(sounds, total=3.0):
+    y = np.zeros(int(total * SR))
+    for at, x in sounds:
+        i = int(at * SR)
+        x = x[: len(y) - i]
+        y[i : i + len(x)] += x
+    return y
+
+
+def echo(dry, delay, gains):
+    wet = dry.copy()
+    for k, g in enumerate(gains, 1):
+        d = int(delay * k * SR)
+        wet[d:] += dry[:-d] * g
+    return wet
+
+
+FOUR = [(0, ping()), (0.6, ping()), (1.2, ping()), (1.8, ping())]
+
+
+def echo_map(out):
+    return {i: e["echo_of"] for i, e in enumerate(out["events"]) if "echo_of" in e}
+
+
+def test_echoes_are_labelled_and_counted_apart(tmp_path):
+    out = events(tmp_path, echo(place(FOUR), 0.19, (0.45, 0.144, 0.046)), pad=0)
+    assert out["event_count"] == 12  # nothing is dropped
+    assert echo_map(out) == {1: 0, 2: 0, 4: 3, 5: 3, 7: 6, 8: 6, 10: 9, 11: 9}
+    assert out["as_text"][1].endswith("possible echo of 0.00s")
+    assert not any("slow attack" in line for line in out["as_text"])  # the next ping's attack isn't this one's
+    dry = out["without_echoes"]
+    assert dry["event_count"] == 4
+    assert dry["echo_delay_s"] == pytest.approx(0.19, abs=0.01)
+    assert dry["spacing"]["mean_s"] == pytest.approx(0.6, abs=0.01)
+    assert dry["pitched_sequence"] == "F6 F6 F6 F6"
+
+
+def test_dry_pings_have_no_echo_labels(tmp_path):
+    out = events(tmp_path, place(FOUR), pad=0)
+    assert out["event_count"] == 4
+    assert echo_map(out) == {} and "without_echoes" not in out
+
+
+def test_one_sound_with_a_train_of_echoes(tmp_path):
+    out = events(tmp_path, echo(place([(0, ping())], 1.5), 0.25, (0.5, 0.25, 0.125)), pad=0)
+    assert echo_map(out) == {1: 0, 2: 0, 3: 0}
+
+
+def test_echoes_of_different_notes_and_noise(tmp_path):
+    rng = np.random.default_rng(5)
+    t = np.arange(SR // 4) / SR
+    burst = 0.2 * rng.standard_normal(len(t)) * np.exp(-40 * t)
+    dry = place([(0, ping(900)), (0.7, ping(1200)), (1.4, burst), (2.1, ping(700))])
+    out = events(tmp_path, echo(dry, 0.23, (0.4, 0.16)), pad=0)
+    labelled = [e["start_s"] for e in out["events"] if "echo_of" in e]
+    # The pings' second echoes are too faint to separate from the first; the burst's is clear.
+    assert labelled == pytest.approx([0.23, 0.93, 1.63, 1.86, 2.33], abs=0.02)
+    assert out["without_echoes"]["event_count"] == 4
+
+
+def test_falling_levels_at_different_pitches_are_not_echoes(tmp_path):
+    notes = [(0.4 * i, ping(hz, amp=0.2 * 0.5**i)) for i, hz in enumerate((1400, 1100, 900, 700))]
+    out = events(tmp_path, place(notes, 2.0), pad=0)
+    assert out["event_count"] == 4
+    assert echo_map(out) == {}
+
+
+def test_random_accents_rarely_look_like_echoes(tmp_path):
+    """The hardest case: one note on a regular grid at random levels. Labels need every sound to agree."""
+    rng = np.random.default_rng(11)
+    labelled = 0
+    for _ in range(20):
+        hits = [(0.25 * i, ping(amp=0.3 * 10 ** (-rng.uniform(0, 12) / 20))) for i in range(12)]
+        labelled += bool(echo_map(events(tmp_path, place(hits), pad=0)))
+    assert labelled <= 2
+
+
+@pytest.mark.parametrize(
+    "amps", [(1, 0.3, 1, 1, 0.5, 0.2, 1, 1), (1, 1, 0.4, 1, 1, 1, 0.4, 1), (1, 1, 1, 1, 1, 1, 1, 0.4)]
+)
+def test_accent_patterns_on_one_note_are_not_echoes(tmp_path, amps):
+    """Ghost notes: an echo would follow every hit in the same way, these don't."""
+    out = events(tmp_path, place([(0.3 * i, ping(amp=0.2 * a)) for i, a in enumerate(amps)]), pad=0)
+    assert out["event_count"] == len(amps)
+    assert echo_map(out) == {}

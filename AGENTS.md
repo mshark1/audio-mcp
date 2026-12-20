@@ -18,6 +18,7 @@ src/audio_mcp/
   analysis.py    audio_analyze: levels, spectrum, silence, stereo, rhythm, edges, and find_issues(); timeline.
   pitch.py       YIN pitch tracking and note segmentation (audio_melody).
   events.py      event segmentation (audio_events).
+  echoes.py      which of those events are probably echoes of earlier ones.
   compare.py     A/B metrics and the null test.
   process.py     edit operations: one function per op, registered with @op; signature = parameters.
   dynamics.py    limiter and compressor (control-rate gain, applied in chunks).

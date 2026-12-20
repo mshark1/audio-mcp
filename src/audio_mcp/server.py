@@ -135,7 +135,8 @@ def audio_events(
     start/end, level, attack, whether it is held, fades or swells (`decay_db`: level near the end relative to the
     peak), tonal vs noisy, brightness, pitch and pitch glide. `as_text` gives one line per event, e.g.
     "0.52-0.81s | -14dB | tonal | bright | glide A5->A4 (-12st, fades 20dB) | sharp attack". Also reports spacing
-    regularity and the sequence of pitches. The threshold adapts to the background level; set threshold_db
+    regularity and the sequence of pitches. Quieter repeats at a steady delay are marked "possible echo" (`echo_of`:
+    index of the event repeated; a deliberate repeat can look the same), and `without_echoes` counts the rest. The threshold adapts to the background level; set threshold_db
     (dBFS) to override. split_on_onsets=false keeps continuous sounds (e.g. a sentence) as one event."""
     return events.detect_events(audio_io.load(path, start, end), threshold_db, split_on_onsets)
 

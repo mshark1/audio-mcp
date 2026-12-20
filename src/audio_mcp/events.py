@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import echoes
 from . import pitch as pitch_mod
 from .analysis import _brightness_word, onset_envelope, pick_onsets
 from .audio_io import Audio
-from .dsp import amp_db, describe_hz, frame_rms, octave_flatness, parabolic, pow_db, r, runs, stft_chunks
+from .dsp import amp_db, describe_hz, frame_rms, hz_to_midi, octave_flatness, parabolic, pow_db, r, runs, stft_chunks
 
 HOP_S = 0.01
 MIN_SPLIT_S = 0.03
@@ -115,6 +116,10 @@ def _short_term_flatness(seg: np.ndarray, sr: int) -> float:
     return total / max(weight, 1e-30)
 
 
+def _character_word(flatness: float) -> str:
+    return "noisy" if flatness > 0.35 else "mixed" if flatness > 0.08 else "tonal"
+
+
 def _describe(
     x: np.ndarray,
     sr: int,
@@ -127,7 +132,7 @@ def _describe(
     hop: int,
     sweeps: bool = False,
     cut: bool = False,
-) -> dict:
+) -> tuple[dict, echoes.Sound]:
     seg = x[a:b]
     n_fft = 1 << int(np.ceil(np.log2(max(len(seg), 64))))
     spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), n_fft)) ** 2
@@ -135,9 +140,9 @@ def _describe(
     mag = np.sqrt(spec)
     centroid = float(np.sum(freqs * mag) / max(np.sum(mag), 1e-12))
     flatness = float(octave_flatness(spec, freqs))
-    if sweeps:  # over its whole length a sweep fills the spectrum like noise does; judge it moment by moment
-        flatness = min(flatness, _short_term_flatness(seg, sr))
     fl, fr = a // hop, max(a // hop + 1, b // hop)
+    if cut and fr - fl > 1:
+        fr -= 1  # the last frame overlaps the next event's attack
     env = lv[fl:fr]
     attack_i = int(np.argmax(env >= env.max() - 3.0))  # time to come within 3 dB of the peak
     decay, shape = _level_shape(seg, sr, cut)
@@ -151,7 +156,7 @@ def _describe(
         "attack_ms": int(round(attack_i * HOP_S * 1000)),
         "decay_db": r(decay, 1),
         "level_shape": shape,
-        "character": "noisy" if flatness > 0.35 else "mixed" if flatness > 0.08 else "tonal",
+        "character": _character_word(flatness),
         "brightness": _brightness_word(centroid),
         "centroid_hz": r(centroid, 0),
     }
@@ -165,7 +170,36 @@ def _describe(
         if abs(glide) >= 1:
             ev["glide_semitones"] = r(glide, 1)
             ev["pitch_start"], ev["pitch_end"] = describe_hz(f_start), describe_hz(f_end)
-    return ev
+    if sweeps or "glide_semitones" in ev:
+        # Over its whole length a sweep fills the spectrum like noise does; judge it moment by moment.
+        ev["character"] = _character_word(min(flatness, _short_term_flatness(seg, sr)))
+    # For echo matching, look only at how the sound begins: its last frames can contain the next sound's attack.
+    head = seg[: max(1, min(int(0.1 * sr), len(seg) - 2 * hop))]
+    n_head = 1 << int(np.ceil(np.log2(0.1 * sr)))
+    head_power = np.abs(np.fft.rfft(head * np.hanning(len(head)), n_head)) ** 2
+    sound = echoes.Sound(
+        start=start,
+        peak_db=float(amp_db(np.max(np.abs(head)))),
+        midi=float(hz_to_midi(np.median(voiced))) if "pitch" in ev else None,
+        colour=echoes.colour(head_power, np.fft.rfftfreq(n_head, 1 / sr)),
+    )
+    return ev, sound
+
+
+def _pattern(events: list[dict]) -> dict:
+    """Timing regularity and pitch sequence of three or more events."""
+    out = {}
+    if len(events) >= 3:
+        ioi = np.diff([e["start_s"] for e in events])
+        cv = float(np.std(ioi) / np.mean(ioi)) if np.mean(ioi) > 0 else 0.0
+        out["spacing"] = {
+            "mean_s": r(np.mean(ioi), 3),
+            "pattern": "very regular" if cv < 0.05 else "regular" if cv < 0.2 else "irregular",
+        }
+        notes = [e["pitch"]["note"] for e in events if "pitch" in e]
+        if len(notes) >= 3:
+            out["pitched_sequence"] = " ".join(notes[:64])
+    return out
 
 
 def _line(ev: dict, attacks: bool = True) -> str:
@@ -251,14 +285,16 @@ def detect_events(
 
     merged = [(a, b) for a, b in merged if (b - a) * HOP_S >= min_dur_s]
     f0_times = f0_times + audio.offset
-    events, lines = [], []
+    events, lines, sounds = [], [], []
     for i, (a, b) in enumerate(merged[:max_events]):
         end = min(len(x), b * hop + hop)  # frames are 2 hops long, so extend the last one
         if i + 1 < len(merged):
             end = min(end, merged[i + 1][0] * hop)
         sweeps = any(a <= g < b for g in glides)
         cut = i + 1 < len(merged) and merged[i + 1][0] <= b
-        events.append(_describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop, sweeps, cut))
+        ev, sound = _describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop, sweeps, cut)
+        events.append(ev)
+        sounds.append(sound)
         lines.append(_line(events[-1], attacks=a in region_starts or _level_rise(lv, a) >= RISE_DB))
 
     out = {
@@ -267,21 +303,19 @@ def detect_events(
         "background_level_dbfs": r(floor, 1),
         "sounding_fraction": r(sum(e["dur_s"] for e in events) / audio.duration, 2),
     }
-    if len(events) >= 3:
-        starts = np.array([e["start_s"] for e in events])
-        ioi = np.diff(starts)
-        cv = float(np.std(ioi) / np.mean(ioi)) if np.mean(ioi) > 0 else 0.0
-        out["spacing"] = {
-            "mean_s": r(np.mean(ioi), 3),
-            "pattern": "very regular" if cv < 0.05 else "regular" if cv < 0.2 else "irregular",
-        }
-        notes = [e["pitch"]["note"] for e in events if "pitch" in e]
-        if len(notes) >= 3:
-            out["pitched_sequence"] = " ".join(notes[:64])
+    out.update(_pattern(events))
+    echo_of, delay = echoes.find_echoes(sounds, audible_db=on, end=audio.offset + audio.duration)
+    if echo_of:
+        for i, source in echo_of.items():
+            events[i]["echo_of"] = source
+            lines[i] += f" | possible echo of {events[source]['start_s']:.2f}s"
+        first_hand = [e for i, e in enumerate(events) if i not in echo_of]
+        out["without_echoes"] = {"event_count": len(first_hand), "echo_delay_s": r(delay, 2), **_pattern(first_hand)}
     out["as_text"] = lines[:60]
     out["events"] = events
     if len(merged) > max_events:
         out["truncated"] = (
             f"described the first {max_events} of {len(merged)} events; pass start/end for later sections"
+            + (" (without_echoes covers only these)" if echo_of else "")
         )
     return out
