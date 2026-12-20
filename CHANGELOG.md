@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- `audio_events` says whether each sound holds its level. New keys per event: `decay_db` (level near the end relative
+  to the peak, ignoring the final fade-out) and `level_shape` (`held`, `fades` or `swells`); both are null for sounds
+  too short to have a shape. `as_text` shows it too, e.g. `fades 29dB` or `glide G#5->G6 (+11.4st, held)`. (#10)
+
 ### Fixed
 - `audio_events` split a smooth glide into several events, because a sweep crossing frequency bands looked like new
   onsets. A glide is now one event. Note changes, overlapping hits, noise and timbre changes still split. (#7)

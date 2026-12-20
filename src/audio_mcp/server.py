@@ -132,8 +132,9 @@ def audio_events(
     split_on_onsets: bool = True,
 ) -> dict:
     """Split the audio into distinct sound events (hits, notes, words/syllables, SFX layers) and describe each:
-    start/end, level, attack, tonal vs noisy, brightness, pitch and pitch glide. `as_text` gives one line per
-    event, e.g. "0.52-0.81s | -14dB | tonal | bright | A5 glide -12st | sharp attack". Also reports spacing
+    start/end, level, attack, whether it is held, fades or swells (`decay_db`: level near the end relative to the
+    peak), tonal vs noisy, brightness, pitch and pitch glide. `as_text` gives one line per event, e.g.
+    "0.52-0.81s | -14dB | tonal | bright | glide A5->A4 (-12st, fades 20dB) | sharp attack". Also reports spacing
     regularity and the sequence of pitches. The threshold adapts to the background level; set threshold_db
     (dBFS) to override. split_on_onsets=false keeps continuous sounds (e.g. a sentence) as one event."""
     return events.detect_events(audio_io.load(path, start, end), threshold_db, split_on_onsets)

@@ -12,6 +12,7 @@ from .dsp import amp_db, describe_hz, frame_rms, octave_flatness, parabolic, pow
 HOP_S = 0.01
 MIN_SPLIT_S = 0.03
 RISE_DB = 3.0  # a real attack lifts the level at least this much above what came just before
+SHAPE_DB = 6.0  # level changes smaller than this within an event count as "held"
 GLIDE_SPAN_S = 0.08  # how far either side of an onset to follow the pitch
 
 
@@ -78,6 +79,29 @@ def _inside_glide(x: np.ndarray, sr: int, lv: np.ndarray, f0_times: np.ndarray, 
     return _moves_smoothly(f0_times[near], f0[near], centre) or _moves_smoothly(*_peak_track(x, sr, centre), centre)
 
 
+def _level_shape(seg: np.ndarray, sr: int, cut: bool) -> tuple[float | None, str | None]:
+    """(level near the end relative to the peak in dB, "held" / "fades" / "swells"), or (None, None) when the sound is
+    too short to have a shape. `cut` means the next event follows directly, so the end may contain its attack."""
+    hop = max(1, int(0.005 * sr))
+    env = amp_db(frame_rms(seg, 2 * hop, hop))
+    if cut:
+        env = env[:-2]
+    # The last moments hold the fade-out that stops a click, then background. Stop where the level starts to plunge
+    # (over 400 dB/s), looking back at most 50 ms so that a real decay is still measured.
+    tail = max(0, len(env) - 1 - min(10, len(env) // 3))
+    plunges = np.flatnonzero(np.diff(env[tail:]) < -2.0)
+    if len(plunges):
+        env = env[: tail + int(plunges[0])]  # the frame before already overlaps the fade
+    if len(env) < 6:
+        return None, None
+    peak = float(env.max())
+    decay = float(env[-1]) - peak
+    if decay <= -SHAPE_DB:
+        return decay, "fades"
+    late = int(np.argmax(env >= peak - 3.0)) > len(env) / 2
+    return decay, "swells" if late and env[4] <= peak - SHAPE_DB else "held"
+
+
 def _short_term_flatness(seg: np.ndarray, sr: int) -> float:
     """Energy-weighted spectral flatness of 40 ms frames."""
     n_fft = 1 << int(np.ceil(np.log2(0.04 * sr)))
@@ -92,7 +116,17 @@ def _short_term_flatness(seg: np.ndarray, sr: int) -> float:
 
 
 def _describe(
-    x: np.ndarray, sr: int, f0_times, f0, a: int, b: int, offset: float, lv: np.ndarray, hop: int, sweeps: bool = False
+    x: np.ndarray,
+    sr: int,
+    f0_times,
+    f0,
+    a: int,
+    b: int,
+    offset: float,
+    lv: np.ndarray,
+    hop: int,
+    sweeps: bool = False,
+    cut: bool = False,
 ) -> dict:
     seg = x[a:b]
     n_fft = 1 << int(np.ceil(np.log2(max(len(seg), 64))))
@@ -106,6 +140,7 @@ def _describe(
     fl, fr = a // hop, max(a // hop + 1, b // hop)
     env = lv[fl:fr]
     attack_i = int(np.argmax(env >= env.max() - 3.0))  # time to come within 3 dB of the peak
+    decay, shape = _level_shape(seg, sr, cut)
     start, end = a / sr + offset, b / sr + offset
     ev = {
         "start_s": r(start, 3),
@@ -114,6 +149,8 @@ def _describe(
         "peak_dbfs": r(amp_db(np.max(np.abs(seg))), 1),
         "rms_dbfs": r(pow_db(np.mean(seg.astype(np.float64) ** 2)), 1),
         "attack_ms": int(round(attack_i * HOP_S * 1000)),
+        "decay_db": r(decay, 1),
+        "level_shape": shape,
         "character": "noisy" if flatness > 0.35 else "mixed" if flatness > 0.08 else "tonal",
         "brightness": _brightness_word(centroid),
         "centroid_hz": r(centroid, 0),
@@ -133,8 +170,12 @@ def _describe(
 
 def _line(ev: dict, attacks: bool = True) -> str:
     parts = [f"{ev['start_s']:.2f}-{ev['end_s']:.2f}s", f"{ev['rms_dbfs']:.0f}dB", ev["character"], ev["brightness"]]
+    shape = ev["level_shape"]
+    if shape == "fades":
+        shape = f"fades {-ev['decay_db']:.0f}dB"
     if "glide_semitones" in ev:
-        parts.append(f"glide {ev['pitch_start']['note']}->{ev['pitch_end']['note']} ({ev['glide_semitones']:+g}st)")
+        change = f"{ev['glide_semitones']:+g}st" + (f", {shape}" if shape else "")
+        parts.append(f"glide {ev['pitch_start']['note']}->{ev['pitch_end']['note']} ({change})")
     elif "pitch" in ev:
         parts.append(ev["pitch"]["note"])
     if ev["attack_ms"] <= 10:
@@ -142,6 +183,8 @@ def _line(ev: dict, attacks: bool = True) -> str:
             parts.append("sharp attack")
     elif ev["attack_ms"] >= 100:
         parts.append(f"slow attack {ev['attack_ms']}ms")
+    if shape and "glide_semitones" not in ev:
+        parts.append(shape)
     return " | ".join(parts)
 
 
@@ -214,7 +257,8 @@ def detect_events(
         if i + 1 < len(merged):
             end = min(end, merged[i + 1][0] * hop)
         sweeps = any(a <= g < b for g in glides)
-        events.append(_describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop, sweeps))
+        cut = i + 1 < len(merged) and merged[i + 1][0] <= b
+        events.append(_describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop, sweeps, cut))
         lines.append(_line(events[-1], attacks=a in region_starts or _level_rise(lv, a) >= RISE_DB))
 
     out = {

@@ -126,3 +126,68 @@ def test_noise_and_timbre_changes_at_one_level_still_split(tmp_path):
     for a, b in ((low, high), (sine, low), (sine, square)):
         x = np.r_[0.1 * a / np.std(a), 0.1 * b / np.std(b)]
         assert min(abs(s - 0.75) for s in starts(events(tmp_path, x))) < 0.04
+
+
+# ---------------------------------------------------------------- level shape
+
+
+@pytest.mark.parametrize("f0, f1", [(1000, 1000), (100, 100), (800, 1700), (1200, 300)])
+@pytest.mark.parametrize("fade", [0.002, 0.01, 0.02])
+def test_steady_level_is_held(tmp_path, f0, f1, fade):
+    out = events(tmp_path, tone(f0, f1, 0.4, fade=fade))
+    assert out["event_count"] == 1
+    assert out["events"][0]["decay_db"] == pytest.approx(0, abs=1.0)
+    assert out["events"][0]["level_shape"] == "held"
+    assert "held" in out["as_text"][0]
+
+
+@pytest.mark.parametrize("f0, f1", [(1000, 1000), (800, 1700), (1200, 300)])
+@pytest.mark.parametrize("rate", [3, 9, 15])
+def test_exponential_decay_is_measured(tmp_path, f0, f1, rate):
+    out = events(tmp_path, tone(f0, f1, 0.4, env=lambda t: np.exp(-rate * t), fade=0.01))
+    ev = out["events"][0]
+    expected = -20 * np.log10(np.e) * rate * 0.4  # 31.3 dB for rate 9
+    if rate == 15:  # 52 dB: the end of the sound drops below the detection threshold, so only part is inside the event
+        assert ev["decay_db"] < -30
+    else:
+        assert ev["decay_db"] == pytest.approx(expected, abs=max(1.0, 0.08 * -expected))
+    assert ev["level_shape"] == "fades"
+    assert f"fades {-ev['decay_db']:.0f}dB" in out["as_text"][0]
+
+
+def test_glide_text_shows_the_fade(tmp_path):
+    line = events(tmp_path, tone(800, 1700, 0.4, env=lambda t: np.exp(-9 * t), fade=0.01))["as_text"][0]
+    assert line.split("glide ")[1].split(" | ")[0].endswith("dB)") and "st, fades " in line
+
+
+def test_swell(tmp_path):
+    out = events(tmp_path, tone(600, 600, 0.6, env=lambda t: 10 ** ((t / 0.6 - 1) * 24 / 20), fade=0.01))
+    ev = out["events"][0]
+    assert ev["level_shape"] == "swells"
+    assert ev["decay_db"] == pytest.approx(0, abs=1.5)
+    assert "swells" in out["as_text"][0]
+
+
+def test_rise_and_fall_fades_and_slow_attack_holds(tmp_path):
+    bump = events(tmp_path, tone(600, 600, 0.8, env=lambda t: np.sin(np.pi * t / 0.8) ** 2), split_on_onsets=False)
+    assert bump["events"][0]["level_shape"] == "fades"
+    slow = events(tmp_path, tone(600, 600, 1.0, env=lambda t: np.minimum(t / 0.2, 1)), split_on_onsets=False)
+    assert slow["events"][0]["level_shape"] == "held"
+
+
+def test_steady_noise_is_held(tmp_path):
+    x = 0.05 * np.random.default_rng(4).standard_normal(SR // 2)
+    assert events(tmp_path, x, split_on_onsets=False)["events"][0]["level_shape"] == "held"
+
+
+def test_a_click_is_too_short_for_a_level_shape(tmp_path):
+    out = events(tmp_path, tone(2000, 2000, 0.01, fade=0.002))
+    assert out["event_count"] == 1
+    assert out["events"][0]["decay_db"] is None and out["events"][0]["level_shape"] is None
+    assert not any(word in out["as_text"][0] for word in ("held", "fades", "swells"))
+
+
+def test_level_shape_ignores_the_next_hit(tmp_path):
+    out = events(tmp_path, hits([(0, 880, 0.2), (0.4, 880, 0.2)], total=0.8))
+    for ev in out["events"]:
+        assert ev["decay_db"] == pytest.approx(-20 * np.log10(np.e) * 8 * 0.4, abs=2.5)
