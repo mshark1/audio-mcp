@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- `audio_events` says whether each sound holds its level. New keys per event: `decay_db` (level near the end relative
+  to the peak, ignoring the final fade-out) and `level_shape` (`held`, `fades` or `swells`); both are null for sounds
+  too short to have a shape. `as_text` shows it too, e.g. `fades 29dB` or `glide G#5->G6 (+11.4st, held)`. (#10)
+- `audio_events` labels possible echoes: a repeat gets `echo_of` (the index of the event it repeats), and the result
+  gets `without_echoes` with the event count, spacing and pitch sequence of the rest, plus `echo_delay_s`. Both appear
+  only when echoes are found. `event_count`, `spacing` and `pitched_sequence` still cover every event. (#9)
 - `audio_batch_survey` reports short files (up to 10 s) whose loudest moments differ by more than 5 dB, with a fix.
   `stats` gains `range_lufs_momentary_max` (loudest file minus quietest). A suggested fix that applies only to some
   files has a `target` list to pass to `audio_batch_process`. (#6)
@@ -19,6 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   which loudness measure was compared.
 
 ### Fixed
+- `audio_events` split a smooth glide into several events, because a sweep crossing frequency bands looked like new
+  onsets. A glide is now one event. Note changes, overlapping hits, noise and timbre changes still split. (#7)
+- `audio_events` wrote "sharp attack" on events cut from the middle of a steady sound. It now needs the level to rise. A
+  quiet sound right before a louder one no longer reports the louder one's attack as its own "slow attack".
+- `audio_events` could call a long glide "noisy" or "mixed"; its `character` is now judged moment by moment.
 - `audio_analyze` no longer reports clean low tones as clipped. `flat_top_samples` now counts only flat crests with
   steep sides, not the round crest of a low sine. This also corrects the clipping check in `audio_check_delivery`. (#8)
 - `audio_analyze` no longer calls the level of a tone its noise floor. The message needs broadband noise in the
