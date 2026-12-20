@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **`audio_analyze` estimates small-speaker loss** in a new `small_speaker` object: `loss_db` is how much quieter the
+  loudest moment gets through a 500 Hz high-pass (4th order), `lufs_momentary_max` is what remains, and `note` says
+  it's an estimate. A loss of 6 dB or more adds an `info` issue. `audio_batch_survey` rows carry the same two numbers,
+  with the note once per survey as `small_speaker_note`.
+
 ## [0.4.0] - 2026-10-16
 
 Batch export to any sample format, for preparing clips for retro and low-memory targets.
