@@ -77,12 +77,13 @@ def integrated_loudness(x: np.ndarray, sr: int) -> float | None:
     return float(-0.691 + 10 * np.log10(gated.mean()))
 
 
-def momentary_max(x: np.ndarray, sr: int) -> float | None:
+def momentary_max(x: np.ndarray, sr: int, prefilter: np.ndarray | None = None) -> float | None:
     """Maximum momentary loudness (EBU R128 'M': K-weighted, 400 ms sliding window, here in 10 ms steps), in LUFS.
 
     Defined for any length: a clip shorter than 400 ms is measured as one window padded with silence, as a meter
     would see it. Useful for short sound effects, where integrated loudness (which needs >= 400 ms and gating) is
-    undefined. Returns None for empty input and -inf for silence."""
+    undefined. `prefilter` (second-order sections) is applied before the K-weighting, in the same chunked pass.
+    Returns None for empty input and -inf for silence."""
     x = np.asarray(x)
     if x.ndim == 1:
         x = x[:, None]
@@ -94,6 +95,8 @@ def momentary_max(x: np.ndarray, sr: int) -> float | None:
     if len(x) < min_len:
         x = np.concatenate([x, np.zeros((min_len - len(x), x.shape[1]), dtype=x.dtype)])
     sos = k_weighting_sos(sr)
+    if prefilter is not None:
+        sos = np.vstack([prefilter, sos])
     zi = np.zeros((sos.shape[0], 2, x.shape[1]))
     chunk = (CHUNK // step) * step
     weights = channel_weights(x.shape[1])

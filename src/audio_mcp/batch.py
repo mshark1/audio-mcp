@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .analysis import analyze, quick_levels
+from .analysis import SMALL_SPEAKER_NOTE, analyze, quick_levels
 from .audio_io import DEFAULT_SUBTYPES, AudioError, check_subtype, load, readable_extensions, resolve_path, save
 from .dsp import r
 from .process import apply_chain
@@ -64,6 +64,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
                 "lufs_momentary_max": lv["lufs_momentary_max"],
                 "rms_dbfs": lv["rms_dbfs"],
                 "true_peak_dbtp": lv["true_peak_dbtp"],
+                "small_speaker": {k: rep["small_speaker"][k] for k in ("lufs_momentary_max", "loss_db")},
                 "leading_silence_s": si.get("leading_s"),
                 "trailing_silence_s": si.get("trailing_s"),
                 "centroid_hz": sp.get("centroid_hz"),
@@ -171,6 +172,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
             "total_duration_s": r(sum(row["duration_s"] for row in rows), 1),
             "sample_rates": dict(Counter(row["sample_rate"] for row in rows)),
         },
+        "small_speaker_note": SMALL_SPEAKER_NOTE,
         "files": rows,
         **({"unreadable": errors} if errors else {}),
     }

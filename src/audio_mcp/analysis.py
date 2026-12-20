@@ -38,6 +38,15 @@ SILENCE_DB = -60.0
 PHASE_PROBLEM_CORRELATION = -0.3  # below this, mono playback loses substantial level
 FEW_PARTIALS = 15  # at most this many spectral peaks per frame is a synthetic tone or chord, not a recording
 NOISE_PEAKS = 40  # noise fills every frame with hundreds of small peaks; tones and their overtones stay below this
+# Small-speaker estimate: what is left of a sound above a fixed high-pass. 500 Hz and 4th order are our own round
+# numbers, not a measured device. We found no published measurement giving one typical cutoff and slope, and devices
+# differ widely: laptops are reported to roll off from about 100 Hz (the two best) or 200 Hz and up (Vican et al.,
+# arXiv:2510.25048, citing Salman 2022), while US patent 11721314 puts the resonance of micro-speakers in
+# consumer devices around 1000 Hz, falling 12 dB/octave below it. Checked 2026-12-20.
+SMALL_SPEAKER_HZ = 500.0
+SMALL_SPEAKER_ORDER = 4
+SMALL_SPEAKER_LOSS_DB = 6.0  # report an issue from this loss on
+SMALL_SPEAKER_NOTE = f"estimate: {SMALL_SPEAKER_HZ:.0f} Hz high-pass, not a specific device"
 LOUDNESS_TARGETS = "typical targets: -14 LUFS music streaming, -16 podcasts/voice, -23 broadcast (EBU R128)"
 
 
@@ -286,6 +295,20 @@ def level_stats(audio: Audio) -> dict:
             "Integrated LUFS needs at least 0.4 s of audio; for short clips compare lufs_momentary_max instead."
         )
     return out
+
+
+def small_speaker_stats(x: np.ndarray, sr: int, lufs_momentary_max: float | None) -> dict:
+    """How much quieter the loudest moment gets through a small speaker, modelled as a fixed high-pass.
+    `lufs_momentary_max` is the unfiltered value, already measured by level_stats."""
+    if sr < 4 * SMALL_SPEAKER_HZ:  # the cutoff is too close to Nyquist for the filter to mean anything
+        return {"lufs_momentary_max": None, "loss_db": None, "note": f"sample rate {sr} Hz is too low to estimate"}
+    after = loss = None
+    if lufs_momentary_max is not None:
+        sos = signal.butter(SMALL_SPEAKER_ORDER, SMALL_SPEAKER_HZ, "highpass", fs=sr, output="sos")
+        # The floor keeps the loss finite if nothing at all is left.
+        after = max(loudness.momentary_max(x, sr, prefilter=sos), -200.0)
+        loss = r(lufs_momentary_max - after, 1) + 0.0  # + 0.0 turns -0.0 into 0.0
+    return {"lufs_momentary_max": r(after, 1), "loss_db": loss, "note": SMALL_SPEAKER_NOTE}
 
 
 def hop_power(x: np.ndarray, hop: int) -> np.ndarray:
@@ -571,6 +594,14 @@ def find_issues(rep: dict, profile: SpectralProfile) -> list[dict]:
     ):
         add("info", f"Almost no content above {upper / 1000:.1f} kHz; could be a low-bitrate or upsampled source.")
 
+    loss = rep.get("small_speaker", {}).get("loss_db")
+    if loss is not None and loss >= SMALL_SPEAKER_LOSS_DB and lv["lufs_momentary_max"] > loudness.ABSOLUTE_GATE:
+        add(
+            "info",
+            f"Loses about {loss:.0f} dB on small speakers such as phones (rough estimate); if it must be heard there, "
+            f"add harmonics above {SMALL_SPEAKER_HZ:.0f} Hz.",
+        )
+
     edges = rep.get("edges", {})
     if rep["duration_s"] > 0.05:
         if edges.get("start_amplitude", 0) > 0.05:
@@ -596,6 +627,7 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     if audio.offset:
         rep["range_s"] = [r(audio.offset, 3), r(audio.offset + audio.duration, 3)]
     rep["levels"] = level_stats(audio)
+    rep["small_speaker"] = small_speaker_stats(audio.samples, audio.sr, rep["levels"]["lufs_momentary_max"])
     rep["loudness_shape"] = loudness_shape(mono, audio.sr)
     rep["silence"] = silence_stats(mono, audio.sr, audio.offset)
     if audio.channels == 2:

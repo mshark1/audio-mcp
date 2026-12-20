@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **`audio_analyze` estimates small-speaker loss** in a new `small_speaker` object: `loss_db` is how much quieter the
+  loudest moment gets through a 500 Hz high-pass (4th order), `lufs_momentary_max` is what remains, and `note` says
+  it's an estimate. A loss of 6 dB or more adds an `info` issue. `audio_batch_survey` rows carry the same two numbers,
+  with the note once per survey as `small_speaker_note`.
 - `audio_events` says whether each sound holds its level. New keys per event: `decay_db` (level near the end relative
   to the peak, ignoring the final fade-out) and `level_shape` (`held`, `fades` or `swells`); both are null for sounds
   too short to have a shape. `as_text` shows it too, e.g. `fades 29dB` or `glide G#5->G6 (+11.4st, held)`. (#10)

@@ -76,7 +76,9 @@ def audio_analyze(
     """Measure an audio file (or the start..end section): peak/true-peak/RMS/LUFS loudness, clipping, DC offset,
     a loudness sparkline over time, silence and noise floor, stereo correlation/width/balance, spectral balance
     (band energy, brightness, tonal vs noisy, strongest frequencies as notes), pitch, onsets/tempo,
-    start/end clicks and loop-seam quality. Ends with `issues`: plain-language problems ranked by severity.
+    start/end clicks and loop-seam quality. `small_speaker` estimates how much quieter the loudest moment gets on a
+    phone or laptop speaker (`loss_db`, from a fixed 500 Hz high-pass; real devices vary).
+    Ends with `issues`: plain-language problems ranked by severity.
     Set pitch/rhythm to false to run faster."""
     return analysis.analyze(audio_io.load(path, start, end), pitch=pitch, rhythm=rhythm)
 
@@ -166,7 +168,7 @@ def audio_batch_survey(target: str | list[str], pattern: str = "*") -> dict:
     differ by more than 5 dB, mixed sample rates/channels/formats,
     inconsistent leading silence, files with problems. Includes `suggested_fixes` with ready-to-use
     operations for audio_batch_process (if a fix has `target`, pass that file list instead of the folder), and a
-    per-file table."""
+    per-file table (including each file's estimated small-speaker loss)."""
     return batch.survey(target, pattern)
 
 
