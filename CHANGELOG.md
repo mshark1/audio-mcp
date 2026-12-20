@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- `audio_events` split a smooth glide into several events, because a sweep crossing frequency bands looked like new
+  onsets. A glide is now one event. Note changes, overlapping hits, noise and timbre changes still split. (#7)
+- `audio_events` wrote "sharp attack" on events cut from the middle of a steady sound. It now needs the level to rise.
+- `audio_events` could call a long glide "noisy" or "mixed"; its `character` is now judged moment by moment.
+
 ## [0.4.0] - 2026-10-16
 
 Batch export to any sample format, for preparing clips for retro and low-memory targets.

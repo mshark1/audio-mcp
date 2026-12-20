@@ -7,13 +7,93 @@ import numpy as np
 from . import pitch as pitch_mod
 from .analysis import _brightness_word, onset_envelope, pick_onsets
 from .audio_io import Audio
-from .dsp import amp_db, describe_hz, frame_rms, octave_flatness, pow_db, r, runs
+from .dsp import amp_db, describe_hz, frame_rms, octave_flatness, parabolic, pow_db, r, runs, stft_chunks
 
 HOP_S = 0.01
 MIN_SPLIT_S = 0.03
+RISE_DB = 3.0  # a real attack lifts the level at least this much above what came just before
+GLIDE_SPAN_S = 0.08  # how far either side of an onset to follow the pitch
 
 
-def _describe(x: np.ndarray, sr: int, f0_times, f0, a: int, b: int, offset: float, lv: np.ndarray, hop: int) -> dict:
+def _level_rise(lv: np.ndarray, i: int) -> float:
+    """How far the level climbs at frame i, in dB. Infinite at the start of the audio."""
+    before = lv[max(0, i - 3) : i]
+    return float(lv[i : i + 4].max() - before.min()) if len(before) else float("inf")
+
+
+def _peak_track(x: np.ndarray, sr: int, centre: float) -> tuple[np.ndarray, np.ndarray]:
+    """Strongest frequency in 20 ms windows around `centre` (seconds). Reaches above the pitch tracker's range."""
+    n = int(0.02 * sr)
+    times = centre + np.arange(-GLIDE_SPAN_S, GLIDE_SPAN_S + 1e-9, HOP_S)
+    first = np.round(times * sr).astype(int) - n // 2
+    ok = (first >= 0) & (first + n <= len(x))
+    times, first = times[ok], first[ok]
+    if not len(first):
+        return times, np.zeros(0)
+    frames = x[first[:, None] + np.arange(n)] * np.hanning(n)
+    n_fft = 4 << int(np.ceil(np.log2(n)))
+    mag = np.abs(np.fft.rfft(frames, n_fft))
+    hz = np.array([parabolic(m, int(np.argmax(m)))[0] for m in mag]) * sr / n_fft
+    level = amp_db(mag.max(axis=1))
+    hz[(hz < 20) | (level < level.max() - 30)] = np.nan
+    return times, hz
+
+
+def _moves_smoothly(times: np.ndarray, hz: np.ndarray, centre: float) -> bool:
+    """True if the frequency slides through `centre` without a step. A glide follows a smooth curve closely; a jump
+    between two notes leaves a large misfit for its size. Steady and erratic tracks are both False."""
+    sel = (np.abs(times - centre) <= GLIDE_SPAN_S) & np.isfinite(hz)
+    if sel.sum() < 6:
+        return False
+    t, semis = (times[sel] - centre) / GLIDE_SPAN_S, 12 * np.log2(hz[sel])
+    travel = float(np.ptp(semis))
+    if travel < 0.1:
+        return False
+    misfit = semis - np.polyval(np.polyfit(t, semis, 3), t)
+    return float(np.sqrt(np.mean(misfit**2))) < 0.05 * travel
+
+
+def _slides_between_notes(times: np.ndarray, hz: np.ndarray, centre: float) -> bool:
+    """True for a portamento: a steady note either side of `centre`, at different pitches."""
+    sides = []
+    for lo, hi in ((-0.16, -0.09), (0.09, 0.16)):
+        side = hz[(times >= centre + lo) & (times <= centre + hi)]
+        side = 12 * np.log2(side[np.isfinite(side)])
+        if len(side) < 4 or np.ptp(side) > 0.2:
+            return False
+        sides.append(float(np.median(side)))
+    return abs(sides[1] - sides[0]) >= 0.8
+
+
+def _inside_glide(x: np.ndarray, sr: int, lv: np.ndarray, f0_times: np.ndarray, f0: np.ndarray, frame: int) -> bool:
+    """Whether an onset is only a smooth glide crossing frequency bands, not a new sound. The onset detector reacts to
+    energy appearing in a band, which a sweep does all the time. This needs positive evidence (no level rise and a
+    pitch that slides), so chords, noise and timbre changes keep their onsets."""
+    if _level_rise(lv, frame) >= RISE_DB:
+        return False
+    centre = frame * HOP_S
+    near = slice(*np.searchsorted(f0_times, [centre - 0.16, centre + 0.16]))
+    if _slides_between_notes(f0_times[near], f0[near], centre):
+        return False
+    return _moves_smoothly(f0_times[near], f0[near], centre) or _moves_smoothly(*_peak_track(x, sr, centre), centre)
+
+
+def _short_term_flatness(seg: np.ndarray, sr: int) -> float:
+    """Energy-weighted spectral flatness of 40 ms frames."""
+    n_fft = 1 << int(np.ceil(np.log2(0.04 * sr)))
+    freqs = np.fft.rfftfreq(n_fft, 1 / sr)
+    total = weight = 0.0
+    for _, mag in stft_chunks(seg, n_fft, n_fft // 2):
+        p = mag.astype(np.float64) ** 2
+        energy = p.sum(axis=1)
+        total += float(energy @ octave_flatness(p, freqs))
+        weight += float(energy.sum())
+    return total / max(weight, 1e-30)
+
+
+def _describe(
+    x: np.ndarray, sr: int, f0_times, f0, a: int, b: int, offset: float, lv: np.ndarray, hop: int, sweeps: bool = False
+) -> dict:
     seg = x[a:b]
     n_fft = 1 << int(np.ceil(np.log2(max(len(seg), 64))))
     spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), n_fft)) ** 2
@@ -21,6 +101,8 @@ def _describe(x: np.ndarray, sr: int, f0_times, f0, a: int, b: int, offset: floa
     mag = np.sqrt(spec)
     centroid = float(np.sum(freqs * mag) / max(np.sum(mag), 1e-12))
     flatness = float(octave_flatness(spec, freqs))
+    if sweeps:  # over its whole length a sweep fills the spectrum like noise does; judge it moment by moment
+        flatness = min(flatness, _short_term_flatness(seg, sr))
     fl, fr = a // hop, max(a // hop + 1, b // hop)
     env = lv[fl:fr]
     attack_i = int(np.argmax(env >= env.max() - 3.0))  # time to come within 3 dB of the peak
@@ -49,14 +131,15 @@ def _describe(x: np.ndarray, sr: int, f0_times, f0, a: int, b: int, offset: floa
     return ev
 
 
-def _line(ev: dict) -> str:
+def _line(ev: dict, attacks: bool = True) -> str:
     parts = [f"{ev['start_s']:.2f}-{ev['end_s']:.2f}s", f"{ev['rms_dbfs']:.0f}dB", ev["character"], ev["brightness"]]
     if "glide_semitones" in ev:
         parts.append(f"glide {ev['pitch_start']['note']}->{ev['pitch_end']['note']} ({ev['glide_semitones']:+g}st)")
     elif "pitch" in ev:
         parts.append(ev["pitch"]["note"])
     if ev["attack_ms"] <= 10:
-        parts.append("sharp attack")
+        if attacks:  # a piece cut from a steady sound is at its peak from the start, which isn't an attack
+            parts.append("sharp attack")
     elif ev["attack_ms"] >= 100:
         parts.append(f"slow attack {ev['attack_ms']}ms")
     return " | ".join(parts)
@@ -102,6 +185,9 @@ def detect_events(
         else:
             merged.append([a, b])
 
+    f0_times, f0, _ = pitch_mod.track(x, sr)
+    glides: set[int] = set()  # onsets explained by a glide
+    region_starts = {a for a, _ in merged}
     if split_on_onsets:
         env, times, fps = onset_envelope(x, sr)
         onset_frames = np.round(times[pick_onsets(env, fps)] / HOP_S).astype(int)
@@ -110,20 +196,26 @@ def detect_events(
         min_len = max(1, int(round(max(min_dur_s, MIN_SPLIT_S) / HOP_S)))
         split = []
         for a, b in merged:
-            cuts = [a] + [int(o) for o in onset_frames if a + min_len <= o <= b - min_len] + [b]
+            inner = [int(o) for o in onset_frames if a + min_len <= o <= b - min_len]
+            # Level still climbing steadily from the start: the same attack, not a second one.
+            inner = [o for o in inner if o - a > 6 or np.diff(lv[a : o + 1]).min() < 0.5]
+            inside = {o for o in inner if _inside_glide(x, sr, lv, f0_times, f0, o)}
+            glides |= inside
+            cuts = [a] + [o for o in inner if o not in inside] + [b]
             cuts = [c for i, c in enumerate(cuts) if i == 0 or c - cuts[i - 1] >= min_len or c == b]
             split.extend(zip(cuts[:-1], cuts[1:]))
         merged = [list(s) for s in split if s[1] > s[0]]
 
     merged = [(a, b) for a, b in merged if (b - a) * HOP_S >= min_dur_s]
-    f0_times, f0, _ = pitch_mod.track(x, sr)
     f0_times = f0_times + audio.offset
-    events = []
+    events, lines = [], []
     for i, (a, b) in enumerate(merged[:max_events]):
         end = min(len(x), b * hop + hop)  # frames are 2 hops long, so extend the last one
         if i + 1 < len(merged):
             end = min(end, merged[i + 1][0] * hop)
-        events.append(_describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop))
+        sweeps = any(a <= g < b for g in glides)
+        events.append(_describe(x, sr, f0_times, f0, a * hop, end, audio.offset, lv, hop, sweeps))
+        lines.append(_line(events[-1], attacks=a in region_starts or _level_rise(lv, a) >= RISE_DB))
 
     out = {
         "event_count": len(merged),
@@ -142,7 +234,7 @@ def detect_events(
         notes = [e["pitch"]["note"] for e in events if "pitch" in e]
         if len(notes) >= 3:
             out["pitched_sequence"] = " ".join(notes[:64])
-    out["as_text"] = [_line(e) for e in events[:60]]
+    out["as_text"] = lines[:60]
     out["events"] = events
     if len(merged) > max_events:
         out["truncated"] = (
