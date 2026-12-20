@@ -14,6 +14,9 @@ from .process import apply_chain
 
 MAX_FILES = 500
 FULL_ANALYSIS_LIMIT_S = 600.0
+# Up to this length a file is heard as one sound, so its loudest moment matters more than its average.
+SHORT_FILE_S = 10.0
+MOMENTARY_RANGE_LIMIT_DB = 5.0
 
 
 def collect(target: str | list[str], pattern: str = "*") -> list[Path]:
@@ -83,7 +86,36 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
         findings.append(
             f"{name} is {abs(v - med):.1f} dB {'louder' if v > med else 'quieter'} than the set median ({v:.1f} vs {med:.1f} {unit})."
         )
-    if spread > 6 or loud:
+    # Short sounds can match on average and still differ at their loudest moment (a decaying and a steady one).
+    moments = [(row["lufs_momentary_max"], row) for row in rows if row["lufs_momentary_max"] is not None]
+    momentary_range = max(v for v, _ in moments) - min(v for v, _ in moments) if moments else None
+    short = sorted(((v, row) for v, row in moments if row["duration_s"] <= SHORT_FILE_S), key=lambda m: m[0])
+    uneven = len(short) > 1 and short[-1][0] - short[0][0] > MOMENTARY_RANGE_LIMIT_DB
+    if uneven:
+        (low, quietest), (high, loudest) = short[0], short[-1]
+        findings.append(
+            f"Short files differ by {high - low:.1f} dB at their loudest moment (LUFS momentary max): "
+            f"{loudest['name']} {high:.1f}, {quietest['name']} {low:.1f}. They won't sound equally loud."
+        )
+    all_short = len(short) == len(moments)
+    if uneven and (all_short or not (spread > 6 or loud)):
+        fix = {
+            "why": f"loudest moments of the short files (up to {SHORT_FILE_S:g} s) span {high - low:.1f} dB",
+            # No limiter: clicks too short to reach the target stay light rather than being crushed.
+            "audio_batch_process_operations": [
+                {
+                    "op": "normalize_lufs",
+                    "lufs": round(float(np.median([v for v, _ in short]))),
+                    "measure": "momentary_max",
+                    "ceiling_db": -1,
+                }
+            ],
+        }
+        if not all_short:
+            fix["target"] = [row["file"] for _, row in short]  # pass this instead of the folder
+        suggestions.append(fix)
+    elif (spread > 6 or loud) and not (use_lufs and all_short):
+        # (An all-short set that is even at its loudest moments needs no fix; matching averages would undo that.)
         if use_lufs:
             op = {"op": "normalize_lufs", "lufs": round(med), "limit": True}
         else:
@@ -126,14 +158,16 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
     if problem:
         findings.append(f"{len(problem)} file(s) have warnings or errors (see each file's `issues`): {problem[:10]}.")
 
+    compared = f"integrated LUFS{' and LUFS momentary max' if len(short) > 1 else ''}" if use_lufs else unit
     return {
         "file_count": len(rows),
         "findings": findings
-        or ["The set is consistent in loudness, sample rate, channels, format and leading silence."],
+        or [f"The set is consistent in loudness ({compared}), sample rate, channels, format and leading silence."],
         "suggested_fixes": suggestions,
         "stats": {
             f"median_{key}": r(med, 1),
             f"spread_{key}_p10_p90": r(spread, 1),
+            "range_lufs_momentary_max": r(momentary_range, 1),  # loudest file minus quietest
             "total_duration_s": r(sum(row["duration_s"] for row in rows), 1),
             "sample_rates": dict(Counter(row["sample_rate"] for row in rows)),
         },
