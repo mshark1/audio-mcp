@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- `audio_batch_survey` reports short files (up to 10 s) whose loudest moments differ by more than 5 dB, with a fix.
+  `stats` gains `range_lufs_momentary_max` (loudest file minus quietest). A suggested fix that applies only to some
+  files has a `target` list to pass to `audio_batch_process`. (#6)
+
+### Changed
+- `audio_batch_survey` suggests at most one loudness fix. For a set of only short files it matches the loudest
+  moment instead of integrated loudness, and suggests nothing if those already match. The "consistent" message says
+  which loudness measure was compared.
+
+### Fixed
+- `audio_analyze` no longer reports clean low tones as clipped. `flat_top_samples` now counts only flat crests with
+  steep sides, not the round crest of a low sine. This also corrects the clipping check in `audio_check_delivery`. (#8)
+- `audio_analyze` no longer calls the level of a tone its noise floor. The message needs broadband noise in the
+  quietest parts, and noise under a steady tone is now reported at its own level. `noise_floor_dbfs` is unchanged. (#8)
+- `audio_analyze` no longer suggests a low-bitrate source for tones, chords and glides made of a few partials. (#8)
+
 ## [0.4.0] - 2026-10-16
 
 Batch export to any sample format, for preparing clips for retro and low-memory targets.
