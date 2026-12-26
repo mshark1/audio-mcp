@@ -251,8 +251,8 @@ def silence_stats(mono, sr: int, offset: float = 0.0) -> dict:
     rms = frame_rms(mono, hop, hop)
     tail = len(mono) % hop
     if tail:
-        # Measure the remainder at its actual length, without padding or copying the whole signal.
-        rms = np.append(rms, frame_rms(mono[-tail:], tail, tail))
+        # Judge the remainder by the last full hop: over only a few samples, one ordinary noise peak would count as sound.
+        rms = np.append(rms, frame_rms(mono[-hop:], hop, hop))
     lv = amp_db(rms)
     active = lv > SILENCE_DB
     dur = len(mono) / sr
