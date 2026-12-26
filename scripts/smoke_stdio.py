@@ -49,8 +49,8 @@ async def main(scratch: Path, command: list[str]):
         await session.initialize()
         tools = [t.name for t in (await session.list_tools()).tools]
         print("tools:", tools)
-        if len(tools) < 12:
-            failures.append(f"expected 12 tools, got {len(tools)}")
+        if len(tools) < 15:
+            failures.append(f"expected 15 tools, got {len(tools)}")
 
         spec = {
             "layers": [
@@ -79,6 +79,18 @@ async def main(scratch: Path, command: list[str]):
         )
         expect_ok("compare", await session.call_tool("audio_compare", {"path_a": zap, "path_b": zap_hp}))
         expect_ok("check_delivery", await session.call_tool("audio_check_delivery", {"path": zap, "spec": "game_sfx"}))
+        expect_ok(
+            "split",
+            await session.call_tool(
+                "audio_split",
+                {
+                    "path": zap,
+                    "output_dir": str(scratch / "clips"),
+                    "segments": [{"start": 0, "end": 0.1, "name": "head"}],
+                    "overwrite": True,
+                },
+            ),
+        )
         expect_clean_error(
             "unknown spec",
             await session.call_tool("audio_check_delivery", {"path": zap, "spec": "netflix"}),

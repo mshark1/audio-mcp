@@ -404,6 +404,7 @@ def test_mcp_tools_registered():
         "audio_batch_process",
         "audio_compare",
         "audio_process",
+        "audio_split",
         "audio_synthesize",
         "audio_check_delivery",
         "audio_check_game_project",

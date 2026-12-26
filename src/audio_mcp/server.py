@@ -12,6 +12,7 @@ from . import analysis, audio_io, batch, delivery, events, godot, pitch, synth
 from . import compare as compare_mod
 from . import process as process_mod
 from . import render as render_mod
+from . import split as split_mod
 from . import transcribe as transcribe_mod
 from .audio_io import AudioError
 
@@ -21,6 +22,7 @@ numbers, images and note lists you can reason about.
 Typical loop: audio_analyze (measurements + an `issues` list) -> audio_events / audio_view (what happens when) ->
 audio_process (fix, writes a new file) -> audio_compare (verify what changed).
 For many files: audio_batch_survey (consistency + suggested fixes) -> audio_batch_process.
+One recording holding many takes, words or sounds: audio_split -> audio_batch_survey.
 Reads WAV, FLAC, OGG/Vorbis, Opus, MP3, AIFF, CAF; with FFmpeg installed also M4A/AAC, WMA and the audio of
 video files (MP4, MOV, WebM, MKV). Edited files are written as WAV/FLAC/OGG/AIFF/MP3.
 Use absolute paths. Times are seconds. Levels are dBFS (0 = digital maximum). Loudness references:
@@ -212,6 +214,7 @@ def audio_process(
     limit(ceiling_db=-1, release_ms=60, lookahead_ms=5) compress(threshold_db=-18, ratio=3, attack_ms=10, release_ms=120, knee_db=6, makeup_db=0)
     fade_in/fade_out(seconds, curve=cosine|linear|equal_power) crop(start, end) pad(start, end)
     highpass/lowpass(hz, order=4) eq(hz, db, q=1) low_shelf/high_shelf(hz, db) remove_dc to_mono to_stereo
+    shorten_pauses(max_s=0.5, keep=0, threshold_db=auto) [long pauses inside speech] speed(factor | semitones) [tape-style: length and pitch together]
     resample(rate) reverse polarity(channel=None) loop_crossfade(seconds=0.05) mix(path, at=0, gain_db=0) append(path, gap=0).
     subtype: e.g. PCM_16, PCM_24, FLOAT, PCM_U8 (8-bit) for WAV. Returns before/after levels and any warnings."""
     audio = audio_io.load(path)
@@ -225,6 +228,38 @@ def audio_process(
         "after": analysis.quick_levels(x, sr),
         "warnings": warnings,
     }
+
+
+@tool(annotations=WRITES_FILE)
+def audio_split(
+    path: str,
+    output_dir: str,
+    segments: list[dict] | None = None,
+    names: list[str] | None = None,
+    min_gap_s: float = 0.5,
+    threshold_db: float | None = None,
+    pad_ms: float = 50.0,
+    min_clip_s: float = 0.05,
+    start: float | None = None,
+    end: float | None = None,
+    subtype: str | None = None,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """Cut one recording into separate files (takes, words, footsteps, sound effects). The source is never modified.
+    By default it cuts at quiet gaps of at least min_gap_s, keeping up to pad_ms of the gap around each clip; the
+    threshold adapts to the background level (reported as threshold_dbfs; set threshold_db in dBFS to override).
+    Use dry_run=true first to see the clips without writing. `names` gives one file name per clip, in order
+    (without extension); if the count doesn't match, nothing is written and the error lists the clips found.
+    Otherwise clips are <source>_01, _02... Sounds shorter than min_clip_s are left out and listed.
+    To cut at exact times instead, pass segments: [{"start":0.52,"end":1.31,"name":"france"}, ...], e.g. from
+    audio_transcribe words or audio_events. Then `cuts_into_sound` marks edges that aren't in a quiet spot: move them.
+    Times are seconds in the source file. Gaps can't tell a retake or a cough from a wanted take, so check speech
+    clips with audio_transcribe. WAV/FLAC/AIFF sources keep their format; others become WAV. subtype as in audio_process."""
+    return split_mod.split(
+        audio_io.load(path, start, end), output_dir, segments, names, min_gap_s, threshold_db, pad_ms, min_clip_s,
+        subtype, overwrite, dry_run,
+    )  # fmt: skip
 
 
 SYNTH_DESCRIPTION = (

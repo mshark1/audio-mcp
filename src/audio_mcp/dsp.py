@@ -135,6 +135,31 @@ def runs(mask) -> list[tuple[int, int]]:
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
+def quiet_spans(x, sr: int, min_s: float, threshold_db: float | None = None):
+    """([(first, end) sample ranges at least `min_s` long that stay below the threshold], threshold in dBFS).
+
+    `x` is (frames, channels); a moment is quiet only if every channel is. A 30 ms window touching any sound counts as
+    sound, so spans err on the short side and don't reach into a quiet word ending. Without `threshold_db` it adapts:
+    10 dB above the quietest parts, or 50 dB below the loud parts if that's higher. The threshold is None (and there
+    are no spans) when loud and quiet parts are too close together to tell apart."""
+    n = len(x)
+    hop = max(1, int(0.005 * sr))
+    frame = min(n, 6 * hop)
+    starts = np.arange(0, n - frame + 1, hop)
+    level = np.max([frame_rms(x[:, c], frame, hop) for c in range(x.shape[1])], axis=0)
+    if starts[-1] + frame < n:  # the last partial hop needs a frame too, or a sound at the very end is missed
+        starts = np.append(starts, n - frame)
+        level = np.append(level, np.max(frame_rms(x[-frame:].T.reshape(-1), frame, frame)))
+    level = amp_db(level)
+    if threshold_db is None:
+        floor, loud = np.percentile(level, [5, 95])
+        threshold_db = max(floor + 10.0, loud - 50.0)
+        if threshold_db > loud - 10.0:
+            return [], None
+    spans = [(int(starts[a]), int(starts[b - 1]) + frame) for a, b in runs(level < threshold_db)]
+    return [(a, b) for a, b in spans if b - a >= min_s * sr], float(threshold_db)
+
+
 def parabolic(y, i: int) -> tuple[float, float]:
     """Refine the extremum at index i with a parabola through its neighbours."""
     if i <= 0 or i >= len(y) - 1:
