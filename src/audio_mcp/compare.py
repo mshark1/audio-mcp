@@ -54,8 +54,10 @@ def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
     ea = ca[np.minimum(n, n - lags)] - ca[np.maximum(0, -lags)]
     eb = cb[np.minimum(n, n + lags)] - cb[np.maximum(0, lags)]
     norm = corr / np.sqrt(np.maximum(ea * eb, 1e-30))
+    # FFT roundoff in a silent overlap can beat a real match after normalization.
+    norm[(ea == 0) | (eb == 0)] = 0
     i = int(np.argmax(np.abs(norm)))
-    if corr[i] == 0:  # no correlation at all (e.g. silence): don't invent an offset
+    if norm[i] == 0:  # no correlation at all (e.g. silence): don't invent an offset
         lag, sign = 0, 1.0
     else:
         lag = int(lags[i])

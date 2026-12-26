@@ -389,6 +389,17 @@ def test_mcp_tools_registered():
     assert all(t.description for t in tools)
 
 
+def test_compare_transient_followed_by_silence(tmp_path):
+    # A short burst followed by silence leaves no energy at some candidate lags.
+    x = np.zeros(SR)
+    x[: SR // 4] = 0.2 * np.random.default_rng(42).standard_normal(SR // 4)
+    a = write(tmp_path / "burst.wav", x)
+    b = write(tmp_path / "delayed.wav", np.roll(x, 441))
+    result = server.audio_compare(a, b)["null_test"]
+    assert result["offset_ms"] == pytest.approx(10.0)
+    assert result["verdict"].startswith("identical")
+
+
 def test_compare_silence_and_offsets(tmp_path):
     silent = write(tmp_path / "silent.wav", np.zeros(SR))
     assert "both are silent" in server.audio_compare(silent, silent)["null_test"]["verdict"]
