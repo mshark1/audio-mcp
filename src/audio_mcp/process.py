@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import inspect
+import math
+from fractions import Fraction
 
 import numpy as np
 from scipy import signal
 
 from . import dynamics, loudness, restore
 from .audio_io import Audio, AudioError, load
-from .dsp import amp_db, frame_rms, resample
+from .dsp import amp_db, frame_rms, quiet_spans, resample
 from .dsp import true_peak as dsp_true_peak
 
 OPS: dict[str, callable] = {}
@@ -175,6 +177,57 @@ def _trim_silence(x, sr, threshold_db=-60.0, pad_ms=10.0):
     return x[a:b], sr, f"trim_silence removed {a / sr:.3f}s at start, {(len(x) - b) / sr:.3f}s at end"
 
 
+def _number(name, value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        value = math.nan
+    if not math.isfinite(value):
+        raise AudioError(f"{name} must be a number.")
+    return value
+
+
+@op
+def _shorten_pauses(x, sr, max_s=0.5, keep=0.0, threshold_db=None):
+    """Shorten every pause longer than `max_s` seconds to `max_s`, plus the fraction `keep` (0-1) of the excess, so
+    longer pauses can stay longer. Cuts the middle of each pause and crossfades, so room tone and word endings stay.
+    Silence at the very start and end is left alone (use trim_silence). The threshold adapts to the background level."""
+    max_s, keep = _number("max_s", max_s), _number("keep", keep)
+    if max_s < 0.05 or not 0 <= keep < 1:
+        raise AudioError("shorten_pauses needs max_s >= 0.05 and keep from 0 up to (not including) 1.")
+    if threshold_db is not None:
+        threshold_db = _number("threshold_db", threshold_db)
+    spans, used = quiet_spans(x, sr, max_s, threshold_db)
+    if used is None:
+        return (
+            x,
+            sr,
+            "shorten_pauses: nothing changed; no pauses stand out from the rest (pass threshold_db to force one)",
+        )
+    fade = max(1, _seconds(sr, 0.01))
+    ramp = np.linspace(0.0, 0.5 * np.pi, fade, dtype=np.float32)[:, None]
+    pieces, pos, count, removed = [], 0, 0, 0
+    for a, b in spans:
+        cut = int((b - a - max_s * sr) * (1 - keep))
+        if a == 0 or b == len(x) or cut < fade:
+            continue
+        # Join x[..left] to x[left + cut..], blending the `fade` samples after each point.
+        left = a + (b - a - cut - fade) // 2
+        pieces += [x[pos:left], x[left : left + fade] * np.cos(ramp) + x[left + cut : left + cut + fade] * np.sin(ramp)]
+        pos = left + cut + fade
+        count += 1
+        removed += cut
+    note = f"(quiet = below {used:.0f} dBFS)"
+    if not count:
+        return x, sr, f"shorten_pauses: nothing changed; no pause is longer than {max_s:g}s {note}"
+    y = np.concatenate([*pieces, x[pos:]])
+    return (
+        y,
+        sr,
+        f"shorten_pauses: {count} shortened, {removed / sr:.2f}s removed {note}; later timestamps move earlier",
+    )
+
+
 def _fade_curve(n, curve):
     t = np.linspace(0.0, 1.0, n)
     if curve == "linear":
@@ -324,6 +377,27 @@ def _resample(x, sr, rate):
     if not 1000 <= rate <= 384000:
         raise AudioError(f"rate must be between 1000 and 384000 Hz, got {rate}.")
     return resample(x, sr, int(rate)), int(rate), f"resample {sr} -> {int(rate)} Hz"
+
+
+@op
+def _speed(x, sr, factor=None, semitones=None):
+    """Play faster or slower like tape: length and pitch change together. Give `factor` (2 = twice as fast, an octave
+    up) or `semitones` (+12 = the same). Small amounts (1-2 semitones) make variations of a sound effect."""
+    if (factor is None) == (semitones is None):
+        raise AudioError("speed needs exactly one of factor (e.g. 1.1) or semitones (e.g. -2).")
+    if factor is None:
+        semitones = _number("semitones", semitones)
+        factor = 2 ** (semitones / 12) if abs(semitones) <= 24 else 0
+    factor = _number("factor", factor)
+    if not 0.25 <= factor <= 4:
+        raise AudioError("speed must stay within factor 0.25 to 4 (-24 to +24 semitones).")
+    ratio = Fraction(factor).limit_denominator(1000)  # within 1 cent
+    y = resample(x, ratio.numerator, ratio.denominator)
+    return (
+        y,
+        sr,
+        f"speed x{factor:.4g} ({12 * math.log2(factor):+.2f} semitones, {len(x) / sr:.3f}s -> {len(y) / sr:.3f}s)",
+    )
 
 
 @op

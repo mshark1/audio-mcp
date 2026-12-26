@@ -25,12 +25,14 @@ src/audio_mcp/
   restore.py     denoise (spectral gate with speech-safe two-level gain).
   synth.py       declarative synthesizer.
   batch.py       folder survey and batch processing.
+  split.py       one recording into many files (audio_split); gaps come from dsp.quiet_spans.
   transcribe.py  optional faster-whisper wrapper.
   render.py      matplotlib waveform/spectrogram PNGs.
 tests/
   test_audio_mcp.py  behaviour against ground truth
   test_contract.py   every tool x odd inputs: succeed or AudioError, never an internal error
   test_loudness.py   loudness meter vs. reference; chunked helpers vs. direct computation
+  test_split.py      audio_split, shorten_pauses and speed against constructed gaps and tones
   test_ffmpeg_input.py  FFmpeg decoding via a fake ffmpeg script (runs anywhere) + real round trips (CI, Linux)
 scripts/
   smoke_stdio.py     end-to-end over real MCP stdio

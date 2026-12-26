@@ -96,7 +96,8 @@ It can also describe sounds and transcribe melodies:
 | `audio_melody` | Single-line transcription: notes, timings, cents, compact text |
 | `audio_transcribe` | Speech to text with local Whisper: timed words, language, speaking rate, long pauses and **uncertain words** *(optional extra)* |
 | `audio_compare` | A/B summary, metric deltas, per-band dB changes, issues fixed or introduced, and a **null test** (identical? only a gain change? lightly changed?) |
-| `audio_process` | An ordered chain of edits written to a **new** file: gain, peak/LUFS normalize, true-peak limiter, compressor, noise reduction, RMS normalize, trim, fades, crop, pad, high/low-pass, peaking EQ, shelves, DC removal, polarity, mono/stereo, resample, reverse, seamless-loop crossfade, mix, append |
+| `audio_process` | An ordered chain of edits written to a **new** file: gain, peak/LUFS normalize, true-peak limiter, compressor, noise reduction, RMS normalize, trim, fades, crop, pad, high/low-pass, peaking EQ, shelves, DC removal, polarity, mono/stereo, resample, reverse, seamless-loop crossfade, pause shortening, tape-style speed/pitch change, mix, append |
+| `audio_split` | Cuts one recording into separate, named files at quiet gaps or at exact times, with a dry run to preview the clips |
 | `audio_batch_survey` | Audits a folder for consistency (loudness outliers, mixed sample rates/channels/formats, uneven leading silence) and returns ready-to-run fixes |
 | `audio_batch_process` | Applies one edit chain to many files and writes them to an output folder |
 | `audio_synthesize` | Declarative synth: band-limited oscillators with phase control, noise colours (pink/brown loop seamlessly), sweeps, ADSR, vibrato, tremolo, filters, pan, note sequences, plus exact test signals (impulse, DC, silence) |
@@ -191,6 +192,9 @@ correctness rather than just "no crash":
 - Pitch, melody and per-event pitch assume one note at a time. Chords and full mixes are flagged, not transcribed.
 - Denoise is a spectral gate for *steady* noise (hiss, hum, fans, room tone). It doesn't remove clicks, music or
   other voices. Too much `sensitivity` dulls quiet consonants, so verify speech edits with `audio_transcribe`.
+- `audio_split` and `shorten_pauses` find gaps by level. They can't tell a cough or a retake from a wanted take, and need
+  background noise well below the sound.
+- `speed` changes length and pitch together. There's no independent time-stretch or pitch-shift.
 - Tempo is a classic autocorrelation estimate; half- and double-tempo errors happen on complex music.
 - The tools describe sound, but they don't judge taste ("is this satisfying?").
 

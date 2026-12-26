@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **`audio_split`**: cuts one recording into separate files, at quiet gaps (the threshold adapts to the background) or
+  at exact `segments`. Clips can be named; if the number of names doesn't match, nothing is written and the error lists
+  the clips found. `dry_run` previews. `cuts_into_sound` flags given times that would chop a sound.
+- `audio_process` op `shorten_pauses(max_s, keep, threshold_db)`: tightens long pauses in speech by cutting the middle
+  of each one with a crossfade.
+- `audio_process` op `speed(factor | semitones)`: tape-style speed change, where length and pitch move together. Useful
+  for variations of a sound effect.
+
 ## [0.5.0] - 2026-12-26
 
 Fewer false reports on clean sounds, better event detection for sound effects, and an estimate of what a small speaker
