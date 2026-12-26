@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+Fewer false reports on clean sounds, better event detection for sound effects, and an estimate of what a small speaker
+loses. Thanks to @JeffreyCN282, the first outside contributor, for three of the fixes.
+
 ### Added
 - **`audio_analyze` estimates small-speaker loss** in a new `small_speaker` object: `loss_db` is how much quieter the
   loudest moment gets through a 500 Hz high-pass (4th order), `lufs_momentary_max` is what remains, and `note` says
@@ -39,6 +44,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `audio_analyze` no longer calls the level of a tone its noise floor. The message needs broadband noise in the
   quietest parts, and noise under a steady tone is now reported at its own level. `noise_floor_dbfs` is unchanged. (#8)
 - `audio_analyze` no longer suggests a low-bitrate source for tones, chords and glides made of a few partials. (#8)
+- `audio_analyze` no longer reports clipping when full-scale peaks merely alternate between channels. Runs of clipped
+  samples are now found within each channel. (#4, by @JeffreyCN282)
+- `audio_compare` could align two files on a stretch where one of them is silent, which spoiled the null test. Silent
+  overlaps are now ignored. (#3, by @JeffreyCN282)
+- `audio_analyze` skipped up to the last 10 ms when measuring silence, so a sound at the very end could be missed.
+  (#5, by @JeffreyCN282)
 
 ## [0.4.0] - 2026-10-16
 
