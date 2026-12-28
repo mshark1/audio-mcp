@@ -86,6 +86,18 @@ def test_click_train_tempo_and_onsets(tmp_path):
     assert rep["rhythm"]["first_onsets_s"][1] == pytest.approx(0.5, abs=0.03)
 
 
+@pytest.mark.parametrize(("left", "right", "balance"), [(1, 0.5, 6.02), (0.5, 1, -6.02)])
+def test_stereo_gain_imbalance(tmp_path, left, right, balance):
+    # A 2:1 amplitude ratio gives a 3:1 mid/side ratio. Folding to mono
+    # retains (3/4)^2 / ((1 + 1/4) / 2) = 90% of the mean channel power.
+    tone = sine(300, 1.0, 0.5)
+    path = write(tmp_path / "balance.wav", np.column_stack((left * tone, right * tone)))
+    stereo = server.audio_analyze(path, pitch=False, rhythm=False)["stereo"]
+    assert stereo["balance_db"] == pytest.approx(balance, abs=0.01)
+    assert stereo["side_to_mid_db"] == pytest.approx(-9.54, abs=0.05)
+    assert stereo["mono_sum_change_db"] == pytest.approx(-0.46, abs=0.01)
+
+
 def test_out_of_phase_stereo(tmp_path):
     s = sine(300, 1.0, 0.5)
     rep = server.audio_analyze(write(tmp_path / "phase.wav", np.stack([s, -s], axis=1)), pitch=False, rhythm=False)
