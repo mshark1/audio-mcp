@@ -91,6 +91,20 @@ def test_out_of_phase_stereo(tmp_path):
     rep = server.audio_analyze(write(tmp_path / "phase.wav", np.stack([s, -s], axis=1)), pitch=False, rhythm=False)
     assert rep["stereo"]["correlation"] == pytest.approx(-1.0, abs=0.01)
     assert "out of phase" in issue_text(rep)
+    assert not rep["silence"].get("all_silent")
+    assert rep["silence"]["silent_fraction"] == 0
+    assert "audio is silent" not in issue_text(rep)
+
+
+def test_silence_follows_active_channel_including_partial_tail(tmp_path):
+    # A quiet but audible signal on just one side drops below -60 dBFS when averaged.
+    x = np.zeros((1680, 2))
+    x[1600:, 1] = 0.0018
+    path = write(tmp_path / "right.wav", x, sr=16000)
+    stats = server.audio_analyze(path, pitch=False, rhythm=False)["silence"]
+    assert not stats.get("all_silent")
+    assert stats["leading_s"] == 0.1
+    assert stats["trailing_s"] == 0
 
 
 def test_silence_includes_partial_final_frame(tmp_path):

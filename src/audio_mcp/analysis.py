@@ -350,17 +350,23 @@ def loudness_shape(mono, sr: int, segments: int = 40) -> dict:
     }
 
 
-def silence_stats(mono, sr: int, offset: float = 0.0) -> dict:
+def silence_stats(samples, sr: int, offset: float = 0.0) -> dict:
     hop = max(1, int(0.01 * sr))
-    hop = min(hop, len(mono))
-    rms = frame_rms(mono, hop, hop)
-    tail = len(mono) % hop
+    hop = min(hop, len(samples))
+
+    # Match quiet_spans: a frame is silent only when every channel is quiet.
+    # Downmixing first can cancel opposite-polarity channels.
+    def level(x):
+        return np.max([frame_rms(channel, hop, hop) for channel in x.T], axis=0)
+
+    rms = level(samples)
+    tail = len(samples) % hop
     if tail:
         # Judge the remainder by the last full hop: over only a few samples, one ordinary noise peak would count as sound.
-        rms = np.append(rms, frame_rms(mono[-hop:], hop, hop))
+        rms = np.append(rms, level(samples[-hop:]))
     lv = amp_db(rms)
     active = lv > SILENCE_DB
-    dur = len(mono) / sr
+    dur = len(samples) / sr
     if not active.any():
         return {"all_silent": True, "threshold_dbfs": SILENCE_DB}
     first = int(np.argmax(active))
@@ -374,7 +380,7 @@ def silence_stats(mono, sr: int, offset: float = 0.0) -> dict:
         "threshold_dbfs": SILENCE_DB,
         "leading_s": r(first * hop / sr, 3),
         "trailing_s": r(max(0.0, dur - (last + 1) * hop / sr), 3),
-        "silent_fraction": r(1.0 - active_samples / len(mono), 3),
+        "silent_fraction": r(1.0 - active_samples / len(samples), 3),
         "gap_count": len(gaps),
         "gaps_s": [[r(a * hop / sr + offset, 2), r(b * hop / sr + offset, 2)] for a, b in gaps[:10]],
         "noise_floor_dbfs": r(np.percentile(inner, 5), 1),
@@ -638,7 +644,7 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     rep["levels"] = level_stats(audio)
     rep["small_speaker"] = small_speaker_stats(audio.samples, audio.sr, rep["levels"]["lufs_momentary_max"])
     rep["loudness_shape"] = loudness_shape(mono, audio.sr)
-    rep["silence"] = silence_stats(mono, audio.sr, audio.offset)
+    rep["silence"] = silence_stats(audio.samples, audio.sr, audio.offset)
     if audio.channels == 2:
         rep["stereo"] = stereo_stats(audio.samples)
     rep["spectrum"] = spectrum_stats(profile, audio.duration)
