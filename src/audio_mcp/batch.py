@@ -198,6 +198,16 @@ def process_many(
     for p in paths:
         dest = out_dir / (p.relative_to(base) if base else Path(p.name))
         dests[p] = dest if dest.suffix.lower() in DEFAULT_SUBTYPES else dest.with_suffix(".wav")
+    # A flat list or conversion to WAV can map different inputs to one output.
+    # Even overwrite=True should not silently discard an earlier result.
+    seen = set()
+    for p in paths:
+        dest = resolve_path(dests[p])
+        if dest in seen:
+            raise AudioError(f"Multiple inputs have the same output: {dest}. Rename them or process separately.")
+        if dest != p and dest in dests:
+            raise AudioError(f"Output {dest} would replace another input. Choose a different output folder.")
+        seen.add(dest)
     # A bad subtype would fail every file the same way, so refuse before writing anything.
     for ext in sorted({d.suffix.lower() for d in dests.values()}):
         check_subtype(ext, subtype)
