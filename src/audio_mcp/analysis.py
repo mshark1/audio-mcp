@@ -12,6 +12,7 @@ from . import loudness
 from . import pitch as pitch_mod
 from .audio_io import Audio, AudioError, open_source, resolve_path
 from .dsp import (
+    POW_FLOOR,
     amp_db,
     describe_hz,
     frame_rms,
@@ -60,8 +61,8 @@ class SpectralProfile:
     flatness: np.ndarray  # per frame
     frame_db: np.ndarray  # per frame level
     noise_db: np.ndarray  # per frame broadband level, read between the partials
-    peaks_60: np.ndarray  # per frame count of spectral peaks within 60 dB of the strongest
-    peaks_80: np.ndarray  # same, within 80 dB
+    peaks_60: np.ndarray  # per frame count of spectral peaks within 60 dB of the strongest and above POW_FLOOR
+    peaks_80: np.ndarray  # same, within 80 dB and at any level
 
     def few_partials(self) -> bool:
         """True for a tone, chord or glide made of a few partials, however its spectrum looks when averaged."""
@@ -114,7 +115,9 @@ def spectral_profile(mono, sr: int, n_fft: int = 8192, hop: int = 2048) -> Spect
         # A peak is the largest bin among its 5 neighbours on each side, which skips the window's sidelobes.
         is_peak = mag == ndimage.maximum_filter1d(mag, 11, axis=1)
         top = mag.max(axis=1, keepdims=True)
-        peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3), axis=1))
+        # 16-bit rounding noise, even dithered, stays below about -123 dB per bin at this FFT size, so POW_FLOOR
+        # (-120 dB) leaves it out. Otherwise it adds peaks to the fading tail of a clean sound.
+        peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3) & (p > POW_FLOOR), axis=1))
         peaks_80.append(np.count_nonzero(is_peak & (mag > top * 1e-4), axis=1))
     return SpectralProfile(
         freqs,

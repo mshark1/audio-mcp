@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `audio_process` op `speed(factor | semitones)`: tape-style speed change, where length and pitch move together. Useful
   for variations of a sound effect.
 
+### Fixed
+- `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized sound because of 16-bit rounding noise
+  in its fading tail. (#23)
+
 ## [0.5.0] - 2026-12-26
 
 Fewer false reports on clean sounds, better event detection for sound effects, and an estimate of what a small speaker
