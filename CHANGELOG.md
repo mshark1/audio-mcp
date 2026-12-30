@@ -20,6 +20,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the others with. Rows gain `vs_reference` (`lufs_momentary_max` and `lufs` differences), findings say which files are
   louder, quieter or level, and no loudness fix is suggested. Without it, the only change is that a loudness fix's `why`
   ends with "skip this if the files are meant to differ".
+- `audio_compare` has `levels.lufs_momentary_max` in `metrics`. When both files are short (up to 10 s), or integrated
+  loudness is undefined, `summary` also says how much louder B's loudest moment is. (#21)
+
+### Changed
+- `audio_compare`: when the null test's verdict is "different audio", `offset_ms`, `polarity_inverted`, `residual_db`
+  and `residual_after_gain_match_db` are now null, because unrelated sounds have none. `note`
+  says how far the search went. (#24)
+- `audio_compare`: band lines in `summary` end "(vs X for the whole file)" instead of "(vs X overall)". X is now the
+  K-weighted level change with silence included, not the change in integrated loudness. If only one file has audible
+  sound in its mono mix, one line says so instead. (#22)
+
+### Fixed
+- `audio_compare` listed bands in `summary` that had only changed because of silence, or that were far too faint to
+  matter. It now lists a band when its balance with the rest changed and it is within 40 dB of the total in either
+  file. `band_level_change_db` is unchanged. (#22)
+- `audio_compare` could align two files on an overlap with almost none of the sound in it. Alignments now need at
+  least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
+- `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
+  low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
 
 ## [0.5.0] - 2026-12-26
 
