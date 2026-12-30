@@ -1,6 +1,7 @@
 """audio_compare against pairs whose true difference is known by construction."""
 
 import json
+import re
 
 import numpy as np
 import pytest
@@ -34,7 +35,11 @@ def compare(tmp_path, a, b, seconds=None):
 
 
 def lines(out, word):
-    return [s for s in out["summary"] if word in s and (word != " band " or "whole file" in s)]
+    return [s for s in out["summary"] if word in s]
+
+
+def band_lines(out):
+    return [s for s in out["summary"] if re.match(r"\w+ band [+-]", s)]
 
 
 # ---------------------------------------------------------------- loudest moment (#21)
@@ -60,7 +65,7 @@ def test_level_is_stated_when_integrated_loudness_is_undefined(tmp_path):
     assert "B's loudest moment is 6.0 LU quieter (momentary max)." in clip["summary"]
     gated = compare(tmp_path, tone(1000, 12, 0.1), tone(1000, 12, 0.0001))  # B is below the -70 LUFS gate
     assert "B's loudest moment is 60.0 LU quieter (momentary max)." in gated["summary"]
-    assert not lines(gated, " band ")
+    assert not band_lines(gated)
 
 
 # ---------------------------------------------------------------- band balance (#22)
@@ -68,10 +73,9 @@ def test_level_is_stated_when_integrated_loudness_is_undefined(tmp_path):
 
 def test_silence_is_not_a_band_change(tmp_path):
     out = compare(tmp_path, tone(1000, 2, 0.1), tone(1000, 0.5, 0.1), seconds=5)
-    assert not lines(out, " band ")
-    assert out["band_level_change_db"]["mid"] == pytest.approx(
-        -6.1, abs=0.6
-    )  # a quarter of the sound: the number stays
+    assert not band_lines(out)
+    # A quarter of the sound; the number stays.
+    assert out["band_level_change_db"]["mid"] == pytest.approx(-6.1, abs=0.6)
 
 
 def test_faint_band_is_left_out_of_the_summary(tmp_path):
@@ -83,7 +87,7 @@ def test_faint_band_is_left_out_of_the_summary(tmp_path):
 @pytest.mark.parametrize("gain_db", [0, -20, -70])
 def test_gain_alone_is_not_a_band_change(tmp_path, gain_db):
     x = noise(2) + tone(100, 2, 0.1)
-    assert not lines(compare(tmp_path, x, x * 10 ** (gain_db / 20)), " band ")
+    assert not band_lines(compare(tmp_path, x, x * 10 ** (gain_db / 20)))
 
 
 def test_band_present_in_only_one_file_is_reported(tmp_path):
@@ -97,14 +101,14 @@ def test_eq_with_gain_is_reported_despite_silence(tmp_path):
     tones = [tone(150, 2, 0.05), tone(1000, 2, 0.05), tone(5000, 2, 0.02)]
     a, b = sum(tones), 2 * (tones[0] + tones[1] + tones[2] * 10 ** (-12 / 20))
     out = server.audio_compare(save(tmp_path / "a.wav", a, 3), save(tmp_path / "b.wav", b, 9))
-    assert [s.split()[0] for s in lines(out, " band ")] == ["presence"]
+    assert [s.split()[0] for s in band_lines(out)] == ["presence"]
 
 
 def test_removing_rumble_reports_only_the_rumble(tmp_path):
     """24 Hz rumble carries 80% of the power but little of the loudness; the other bands didn't change."""
     rest = noise(3)
     out = compare(tmp_path, rest + tone(24, 3, 0.14), rest)
-    assert [s.split()[0] for s in lines(out, " band ")] == ["sub"]
+    assert [s.split()[0] for s in band_lines(out)] == ["sub"]
 
 
 def test_silent_file_has_no_band_balance(tmp_path):
@@ -122,7 +126,7 @@ def test_different_audio_has_no_offset_polarity_or_residual(tmp_path):
     assert nt["verdict"] == "different audio"
     for key in ("offset_ms", "polarity_inverted", "residual_db", "residual_after_gain_match_db"):
         assert nt[key] is None, key
-    assert "note" in nt
+    assert "shifts up to 1.0 s" in nt["note"]
 
 
 def test_tiny_share_of_the_energy_does_not_win(tmp_path):

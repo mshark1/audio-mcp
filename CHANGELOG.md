@@ -21,13 +21,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - `audio_compare`: when the null test's verdict is "different audio", `offset_ms`, `polarity_inverted`, `residual_db`
-  and `residual_after_gain_match_db` are now null, because unrelated sounds have none. (#24)
+  and `residual_after_gain_match_db` are now null, because unrelated sounds have none. `note`
+  says how far the search went. (#24)
+- `audio_compare`: band lines in `summary` end "(vs X for the whole file)" instead of "(vs X overall)". X is now the
+  K-weighted level change with silence included, not the change in integrated loudness. If only one file has audible
+  sound in its mono mix, one line says so instead. (#22)
 
 ### Fixed
 - `audio_compare` listed bands in `summary` that had only changed because of silence, or that were far too faint to
   matter. It now lists a band when its balance with the rest changed and it is within 40 dB of the total in either
   file. `band_level_change_db` is unchanged. (#22)
-- `audio_compare` could align two files on a tiny overlap at their edges. (#24)
+- `audio_compare` could align two files on an overlap with almost none of the sound in it. Alignments now need at
+  least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
 
 ## [0.5.0] - 2026-12-26
 

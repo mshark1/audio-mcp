@@ -194,7 +194,7 @@ def audio_batch_process(
 
 @tool(annotations=READ_ONLY)
 def audio_compare(path_a: str, path_b: str) -> dict:
-    """A/B two files: plain-language summary, metric deltas (loudness, peak, brightness, tempo, pitch),
+    """A/B two files: plain-language summary, metric deltas (loudness, loudest moment, peak, brightness, tempo, pitch),
     per-band level changes, spectral-shape similarity, issues fixed or introduced, and a null test
     (aligns and subtracts) that tells whether B is identical, gain-changed, lightly or heavily changed; for
     "different audio" its offset, polarity and residuals are null. The summary names a band only if it changed

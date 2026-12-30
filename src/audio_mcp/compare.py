@@ -28,10 +28,9 @@ METRICS = (
 )
 BALANCE_CHANGE_DB = 3.0  # a band moved at least this much more or less than the whole file did
 FAINT_BAND_DB = 40.0  # a band this far below the total in both files is too faint to be worth a summary line
-# An alignment must overlap at least this share of each file's energy, and MAIN_SHARE of one of them. The first is low
-# because trimming the attack off a decaying sound leaves little of the original; the second rejects the edge-to-edge
-# overlaps where unrelated sounds match by chance.
-MIN_SHARE, MAIN_SHARE = 0.01, 0.25
+# An alignment must overlap at least this share of each file's energy. It is low because trimming the attack off a
+# decaying sound leaves little of the original.
+MIN_SHARE = 0.01
 
 
 def _get(d, path):
@@ -96,8 +95,7 @@ def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
     eb = cb[np.minimum(n, n + lags)] - cb[np.maximum(0, lags)]
     norm = corr / np.sqrt(np.maximum(ea * eb, 1e-30))
     # A small overlap (or FFT roundoff in a silent one) can beat a real match after normalization.
-    share_a, share_b = ea / max(ca[-1], 1e-30), eb / max(cb[-1], 1e-30)
-    norm[(np.minimum(share_a, share_b) < MIN_SHARE) | (np.maximum(share_a, share_b) < MAIN_SHARE)] = 0
+    norm[(ea == 0) | (eb == 0) | (ea < MIN_SHARE * ca[-1]) | (eb < MIN_SHARE * cb[-1])] = 0
     i = int(np.argmax(np.abs(norm)))
     if norm[i] == 0:  # no correlation at all (e.g. silence): don't invent an offset
         lag, sign = 0, 1.0
@@ -139,7 +137,8 @@ def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
             "residual_db": None,
             "residual_after_gain_match_db": None,
             "verdict": "different audio",
-            "note": "no alignment makes B match A, so there is no offset, polarity or residual to report",
+            "note": f"no match found with shifts up to {r(max_lag / sr, 2)} s, so offset, polarity and residuals are "
+            "null; a larger shift, or a match in only a tiny part of the sound's energy, would be missed",
         }
     return {
         "offset_ms": r(lag / sr * 1000, 2),
