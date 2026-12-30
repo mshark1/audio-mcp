@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import numpy as np
 
@@ -17,6 +17,9 @@ FULL_ANALYSIS_LIMIT_S = 600.0
 # Up to this length a file is heard as one sound, so its loudest moment matters more than its average.
 SHORT_FILE_S = 10.0
 MOMENTARY_RANGE_LIMIT_DB = 5.0
+# Against a reference file, a difference up to this is reported as level.
+REFERENCE_LEVEL_LU = 0.5
+SKIP_IF_MEANT = "skip this if the files are meant to differ"
 
 
 def collect(target: str | list[str], pattern: str = "*") -> list[Path]:
@@ -41,14 +44,91 @@ def collect(target: str | list[str], pattern: str = "*") -> list[Path]:
     return paths
 
 
-def survey(target: str | list[str], pattern: str = "*") -> dict:
-    """Analyze every file and report how consistent the set is, with outliers and suggested fixes."""
+def _listed(items: list[str], limit: int = 10) -> str:
+    more = f" and {len(items) - limit} more" if len(items) > limit else ""
+    return ", ".join(items[:limit]) + more
+
+
+def _find_reference(paths: list[Path], reference: str, target: str | list[str]) -> Path:
+    """The one surveyed file that `reference` means: a bare file name, or a path (absolute, or relative to the
+    target folder or to where relative paths normally start)."""
+    given = PurePath(reference)
+    named = list(dict.fromkeys(p for p in paths if PurePath(p.name) == given))  # ignores case on Windows
+    if len(named) > 1:
+        raise AudioError(
+            f"{len(named)} files are named {reference!r}; pass the reference's full path instead: "
+            f"{_listed([str(p) for p in named])}."
+        )
+    if named:
+        return named[0]
+    if len(given.parts) > 1:
+        try:
+            if isinstance(target, str) and not given.is_absolute():
+                candidates = [resolve_path(target) / given, given]
+            else:
+                candidates = [given]
+            for c in candidates:
+                wanted = resolve_path(c)
+                for p in paths:
+                    if p.resolve() == wanted:
+                        return p
+        except (OSError, RuntimeError, ValueError):
+            pass  # not a usable path (e.g. an unknown ~user), so it can't be in the set
+    raise AudioError(
+        f"reference {reference!r} is not one of the {len(paths)} files surveyed (check `target` and `pattern`). "
+        f"Pass the name or path of one of them: {_listed([p.name for p in paths])}."
+    )
+
+
+def _compare_to_reference(rows: list[dict], ref: Path) -> list[str]:
+    """Add `vs_reference` to every row and return findings that state the order, without judging it."""
+    base = next(row for row in rows if row["file"] == str(ref))
+    louder, quieter, level, silent = [], [], [], []
+    for row in rows:
+        diff = {
+            k: None if row[k] is None or base[k] is None else r(row[k] - base[k], 2) + 0.0  # + 0.0: no -0.0
+            for k in ("lufs_momentary_max", "lufs")
+        }
+        row["vs_reference"] = diff
+        if row["file"] == str(ref):
+            continue
+        if diff["lufs_momentary_max"] is None:
+            silent.append(row["name"])
+            continue
+        d = round(diff["lufs_momentary_max"], 1) + 0.0  # sort by the number shown, so the two always agree
+        group = level if abs(d) <= REFERENCE_LEVEL_LU else louder if d > 0 else quieter
+        group.append((d, row["name"]))
+    if base["lufs_momentary_max"] is None:
+        return [f"{base['name']} is silent, so no loudness can be compared with it. Pass another `reference`."]
+    if not (louder or quieter or level or silent):
+        return [f"{base['name']} is the only file surveyed, so there is nothing to compare with it."]
+    findings = []
+    for label, group in (
+        (f"Louder than {base['name']} at their loudest moment", louder),
+        (f"Quieter than {base['name']} at their loudest moment", quieter),
+        (f"Level with {base['name']} at their loudest moment (within {REFERENCE_LEVEL_LU:g} LU)", level),
+    ):
+        if group:
+            group.sort(key=lambda g: -abs(g[0]))  # largest difference first
+            findings.append(f"{label}: {_listed([f'{name} ({d:+.1f} LU)' for d, name in group])}.")
+    if silent:
+        findings.append(f"Silent, so not compared with {base['name']}: {_listed(silent)}.")
+    return findings
+
+
+def survey(target: str | list[str], pattern: str = "*", reference: str | None = None) -> dict:
+    """Analyze every file and report how consistent the set is, with outliers and suggested fixes. With a
+    `reference` file the levels are meant to differ: report each file against it and call no spread a fault."""
     rows, errors = [], []
-    for p in collect(target, pattern):
+    paths = collect(target, pattern)
+    ref = None if reference is None else _find_reference(paths, reference, target)
+    for p in paths:
         try:
             audio = load(p, end=FULL_ANALYSIS_LIMIT_S)
             rep = analyze(audio, pitch=False, rhythm=False)
         except AudioError as e:
+            if p == ref:
+                raise AudioError(f"The reference {p.name} could not be analyzed: {e}") from e
             errors.append(f"{p.name}: {e}")
             continue
         lv, si, sp = rep["levels"], rep["silence"], rep["spectrum"]
@@ -75,6 +155,9 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
         raise AudioError("No file could be analyzed: " + "; ".join(errors[:5]))
 
     findings, suggestions = [], []
+    if ref is not None:
+        findings += _compare_to_reference(rows, ref)
+    compared_levels = len(findings)
     # Loudness: integrated LUFS where defined; for sets of short one-shots, momentary max loudness (any length).
     use_lufs = sum(row["lufs"] is not None for row in rows) >= 0.8 * len(rows)
     key = "lufs" if use_lufs else "lufs_momentary_max"
@@ -83,6 +166,8 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
     spread = float(np.percentile(vals, 90) - np.percentile(vals, 10)) if len(vals) > 1 else 0.0
     unit = "LUFS" if use_lufs else "LUFS momentary max"
     loud = [(row["name"], row[key]) for row in rows if row[key] is not None and abs(row[key] - med) > 6]
+    if ref is not None:
+        loud = []
     for name, v in loud:
         findings.append(
             f"{name} is {abs(v - med):.1f} dB {'louder' if v > med else 'quieter'} than the set median ({v:.1f} vs {med:.1f} {unit})."
@@ -91,7 +176,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
     moments = [(row["lufs_momentary_max"], row) for row in rows if row["lufs_momentary_max"] is not None]
     momentary_range = max(v for v, _ in moments) - min(v for v, _ in moments) if moments else None
     short = sorted(((v, row) for v, row in moments if row["duration_s"] <= SHORT_FILE_S), key=lambda m: m[0])
-    uneven = len(short) > 1 and short[-1][0] - short[0][0] > MOMENTARY_RANGE_LIMIT_DB
+    uneven = ref is None and len(short) > 1 and short[-1][0] - short[0][0] > MOMENTARY_RANGE_LIMIT_DB
     if uneven:
         (low, quietest), (high, loudest) = short[0], short[-1]
         findings.append(
@@ -101,7 +186,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
     all_short = len(short) == len(moments)
     if uneven and (all_short or not (spread > 6 or loud)):
         fix = {
-            "why": f"loudest moments of the short files (up to {SHORT_FILE_S:g} s) span {high - low:.1f} dB",
+            "why": f"loudest moments of the short files (up to {SHORT_FILE_S:g} s) span {high - low:.1f} dB; {SKIP_IF_MEANT}",
             # No limiter: clicks too short to reach the target stay light rather than being crushed.
             "audio_batch_process_operations": [
                 {
@@ -115,7 +200,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
         if not all_short:
             fix["target"] = [row["file"] for _, row in short]  # pass this instead of the folder
         suggestions.append(fix)
-    elif (spread > 6 or loud) and not (use_lufs and all_short):
+    elif ref is None and (spread > 6 or loud) and not (use_lufs and all_short):
         # (An all-short set that is even at its loudest moments needs no fix; matching averages would undo that.)
         if use_lufs:
             op = {"op": "normalize_lufs", "lufs": round(med), "limit": True}
@@ -125,7 +210,7 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
             op = {"op": "normalize_lufs", "lufs": round(med), "measure": "momentary_max", "ceiling_db": -1}
         suggestions.append(
             {
-                "why": f"loudness spread is {spread:.1f} dB (10th-90th percentile)",
+                "why": f"loudness spread is {spread:.1f} dB (10th-90th percentile); {SKIP_IF_MEANT}",
                 "audio_batch_process_operations": [op],
             }
         )
@@ -159,6 +244,8 @@ def survey(target: str | list[str], pattern: str = "*") -> dict:
     if problem:
         findings.append(f"{len(problem)} file(s) have warnings or errors (see each file's `issues`): {problem[:10]}.")
 
+    if ref is not None and len(findings) == compared_levels:
+        findings.append("Sample rate, channels, format and leading silence are consistent.")
     compared = f"integrated LUFS{' and LUFS momentary max' if len(short) > 1 else ''}" if use_lufs else unit
     return {
         "file_count": len(rows),

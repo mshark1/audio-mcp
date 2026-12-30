@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of each one with a crossfade.
 - `audio_process` op `speed(factor | semitones)`: tape-style speed change, where length and pitch move together. Useful
   for variations of a sound effect.
+- `audio_batch_survey` parameter `reference`: for sets that are meant to differ in loudness, names one file to compare
+  the others with. Rows gain `vs_reference` (`lufs_momentary_max` and `lufs` differences), findings say which files are
+  louder, quieter or level, and no loudness fix is suggested. Without it, the only change is that a loudness fix's `why`
+  ends with "skip this if the files are meant to differ".
 
 ## [0.5.0] - 2026-12-26
 

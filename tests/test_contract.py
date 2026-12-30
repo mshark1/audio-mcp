@@ -189,6 +189,8 @@ def test_allowed_dirs_sandbox(tmp_path, monkeypatch):
         lambda: server.audio_process(str(inside / "x.wav"), [{"op": "mix", "path": str(outside / "x.wav")}]),
         lambda: server.audio_view(str(inside / "x.wav"), save_to=str(outside / "v.png")),
         lambda: server.audio_batch_survey(str(outside)),
+        lambda: server.audio_batch_survey(str(inside), reference=str(outside / "x.wav")),
+        lambda: server.audio_batch_survey(str(inside), reference="../outside/x.wav"),
     ):
         with pytest.raises(AudioError, match="not allowed"):
             call()
@@ -216,3 +218,27 @@ def test_check_delivery_odd_inputs(tmp_path, spec, kind, n):
             assert rep["verdict"] == "fail"
 
     check(run)
+
+
+@pytest.mark.parametrize("kind,n", list(itertools.product(KINDS, LENGTHS)))
+def test_survey_against_an_odd_reference(tmp_path, kind, n):
+    sf.write(str(tmp_path / "ref.wav"), signal_for(kind, n, 1).astype(np.float32), SR, subtype="PCM_24")
+    sf.write(str(tmp_path / "other.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    out = server.audio_batch_survey(str(tmp_path), reference="ref.wav")  # must succeed, whatever the reference holds
+    diffs = {f["name"]: f["vs_reference"] for f in out["files"]}
+    if kind == "silence":
+        assert diffs["other.wav"] == {"lufs_momentary_max": None, "lufs": None}
+    if n < 0.4 * SR:
+        assert diffs["other.wav"]["lufs"] is None
+
+
+@pytest.mark.parametrize(
+    "reference", ["", " ", ".", "..", "/", "*", "missing.wav", "sub/x.wav", "x", "~nobody/x.wav", "a\0/x.wav", "\0"]
+)
+@pytest.mark.parametrize("as_list", [False, True])
+def test_bad_survey_reference_fails_cleanly(tmp_path, reference, as_list):
+    path = tmp_path / "x.wav"
+    sf.write(str(path), np.zeros(SR, dtype=np.float32), SR)
+    with pytest.raises(AudioError, match="not one of the 1 files surveyed.*x.wav") as e:
+        server.audio_batch_survey([str(path)] if as_list else str(tmp_path), reference=reference)
+    assert "Internal error" not in str(e.value)
