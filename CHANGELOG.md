@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of each one with a crossfade.
 - `audio_process` op `speed(factor | semitones)`: tape-style speed change, where length and pitch move together. Useful
   for variations of a sound effect.
+- `audio_batch_survey` parameter `reference`: for sets that are meant to differ in loudness, names one file to compare
+  the others with. Rows gain `vs_reference` (`lufs_momentary_max` and `lufs` differences), findings say which files are
+  louder, quieter or level, and no loudness fix is suggested. Without it, the only change is that a loudness fix's `why`
+  ends with "skip this if the files are meant to differ".
 - `audio_compare` has `levels.lufs_momentary_max` in `metrics`. When both files are short (up to 10 s), or integrated
   loudness is undefined, `summary` also says how much louder B's loudest moment is. (#21)
 
@@ -33,8 +37,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   file. `band_level_change_db` is unchanged. (#22)
 - `audio_compare` could align two files on an overlap with almost none of the sound in it. Alignments now need at
   least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
-
-### Fixed
 - `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
   low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
 

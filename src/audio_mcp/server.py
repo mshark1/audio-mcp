@@ -164,14 +164,18 @@ def audio_transcribe(
 
 
 @tool(annotations=READ_ONLY)
-def audio_batch_survey(target: str | list[str], pattern: str = "*") -> dict:
+def audio_batch_survey(target: str | list[str], pattern: str = "*", reference: str | None = None) -> dict:
     """Analyze a folder (recursive; filter with a glob `pattern` like "*.wav" or "footstep*") or a list of
     files, and report how consistent they are: loudness outliers, short sounds (up to 10 s) whose loudest moments
     differ by more than 5 dB, mixed sample rates/channels/formats,
     inconsistent leading silence, files with problems. Includes `suggested_fixes` with ready-to-use
     operations for audio_batch_process (if a fix has `target`, pass that file list instead of the folder), and a
-    per-file table (including each file's estimated small-speaker loss)."""
-    return batch.survey(target, pattern)
+    per-file table (including each file's estimated small-speaker loss).
+    reference: for sets that are MEANT to differ in loudness (an alarm above a warning above an info blip), the
+    name or path of one file in the set, e.g. "alarm.wav". Each row then gains `vs_reference` (LU above or below
+    that file, by loudest moment and by integrated loudness; null if not measurable), the findings say which files
+    are louder, quieter or level (within 0.5 LU), and loudness differences are neither faulted nor given a fix."""
+    return batch.survey(target, pattern, reference)
 
 
 @tool(annotations=WRITES_FILE)
