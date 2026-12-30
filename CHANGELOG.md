@@ -18,8 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   for variations of a sound effect.
 
 ### Fixed
-- `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized sound because of 16-bit rounding noise
-  in its fading tail. (#23)
+- `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
+  low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
 
 ## [0.5.0] - 2026-12-26
 

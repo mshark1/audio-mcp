@@ -175,7 +175,7 @@ def dense_music(seconds=4):
 
 @pytest.mark.parametrize("subtype", ["FLOAT", "PCM_16"])
 @pytest.mark.parametrize("limit", [5000, 8000, 11000, 15000])
-def test_band_limited_music_is_reported_at_any_dynamic_range(tmp_path, limit, subtype):
+def test_band_limited_music_with_a_wide_dynamic_range_is_reported(tmp_path, limit, subtype):
     x = lowpassed(dense_music(), limit)
     t = np.arange(len(x)) / SR
     swell = 10 ** (-20 * (1 + np.cos(2 * np.pi * t / 4)) / 20)  # 40 dB from quietest to loudest

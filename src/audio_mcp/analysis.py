@@ -115,8 +115,8 @@ def spectral_profile(mono, sr: int, n_fft: int = 8192, hop: int = 2048) -> Spect
         # A peak is the largest bin among its 5 neighbours on each side, which skips the window's sidelobes.
         is_peak = mag == ndimage.maximum_filter1d(mag, 11, axis=1)
         top = mag.max(axis=1, keepdims=True)
-        # 16-bit rounding noise, even dithered, stays below about -123 dB per bin at this FFT size, so POW_FLOOR
-        # (-120 dB) leaves it out. Otherwise it adds peaks to the fading tail of a clean sound.
+        # POW_FLOOR (-120 dB) leaves out 16-bit rounding noise, which adds peaks to the fading tail of a clean sound.
+        # At this FFT size its strongest bins reach about -125 dB, or -120 dB with dither, so at most a stray one counts.
         peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3) & (p > POW_FLOOR), axis=1))
         peaks_80.append(np.count_nonzero(is_peak & (mag > top * 1e-4), axis=1))
     return SpectralProfile(
