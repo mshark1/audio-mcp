@@ -5,13 +5,16 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal
 
-from .analysis import analyze_with_profile, band_levels_db
+from .analysis import BANDS, analyze_with_profile, band_levels_db
 from .audio_io import load
+from .batch import SHORT_FILE_S
 from .dsp import pow_db, r, resample
+from .loudness import k_weighting_sos
 
 METRICS = (
     ("duration_s",),
     ("levels", "lufs_integrated"),
+    ("levels", "lufs_momentary_max"),
     ("levels", "peak_dbfs"),
     ("levels", "true_peak_dbtp"),
     ("levels", "rms_dbfs"),
@@ -23,6 +26,11 @@ METRICS = (
     ("stereo", "correlation"),
     ("rhythm", "tempo_bpm"),
 )
+BALANCE_CHANGE_DB = 3.0  # a band moved at least this much more or less than the whole file did
+FAINT_BAND_DB = 40.0  # a band this far below the total in both files is too faint to be worth a summary line
+# An alignment must overlap at least this share of each file's energy. It is low because trimming the attack off a
+# decaying sound leaves little of the original.
+MIN_SHARE = 0.01
 
 
 def _get(d, path):
@@ -35,6 +43,38 @@ def _get(d, path):
 
 def _log_spectrum(profile, grid):
     return np.interp(grid, profile.freqs, pow_db(profile.power))
+
+
+def _band_balance(profile, sr: int) -> tuple[dict, float, float] | None:
+    """Band levels, their total and the K-weighted total, in dB over the same frames (silence included). Unlike
+    band_levels_db there is no -120 dB floor, which would look like a change of balance in very quiet files. None if
+    there is nothing to measure."""
+    f, p = profile.freqs, profile.power
+    audible = (f >= BANDS[0][1]) & (f < BANDS[-1][2])
+    total = p[audible].sum()
+    if total <= 1e-14:
+        return None
+    _, h = signal.sosfreqz(k_weighting_sos(sr), worN=f[audible], fs=sr)
+    weighted = np.sum(p[audible] * np.abs(h) ** 2)
+    levels = {name: 10 * np.log10(max(p[(f >= lo) & (f < hi)].sum(), 1e-30)) for name, lo, hi in BANDS}
+    return levels, 10 * np.log10(total), 10 * np.log10(weighted)
+
+
+def _balance_lines(a, b, bands: dict) -> list[str]:
+    """Summary lines for the bands that changed differently from the file as a whole. The whole file's change is
+    K-weighted, as loudness is, so removing low rumble doesn't read as a boost of every other band."""
+    if a is None and b is None:
+        return []
+    if a is None or b is None:
+        return [f"{'A' if a is None else 'B'} has no audible sound in its mono mix, so band balance was not compared."]
+    (levels_a, total_a, overall_a), (levels_b, total_b, overall_b) = a, b
+    overall = overall_b - overall_a
+    return [
+        f"{band} band {change:+.1f} dB (vs {overall:+.1f} for the whole file)."
+        for band, change in bands.items()
+        if max(levels_a[band] - total_a, levels_b[band] - total_b) > -FAINT_BAND_DB
+        and abs(levels_b[band] - levels_a[band] - overall) >= BALANCE_CHANGE_DB
+    ]
 
 
 def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
@@ -54,8 +94,8 @@ def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
     ea = ca[np.minimum(n, n - lags)] - ca[np.maximum(0, -lags)]
     eb = cb[np.minimum(n, n + lags)] - cb[np.maximum(0, lags)]
     norm = corr / np.sqrt(np.maximum(ea * eb, 1e-30))
-    # FFT roundoff in a silent overlap can beat a real match after normalization.
-    norm[(ea == 0) | (eb == 0)] = 0
+    # A small overlap (or FFT roundoff in a silent one) can beat a real match after normalization.
+    norm[(ea == 0) | (eb == 0) | (ea < MIN_SHARE * ca[-1]) | (eb < MIN_SHARE * cb[-1])] = 0
     i = int(np.argmax(np.abs(norm)))
     if norm[i] == 0:  # no correlation at all (e.g. silence): don't invent an offset
         lag, sign = 0, 1.0
@@ -91,7 +131,15 @@ def null_test(xa: np.ndarray, xb: np.ndarray, sr: int) -> dict:
     elif resid_g < -6:
         verdict = "related but clearly changed"
     else:
-        verdict = "different audio"
+        return {
+            "offset_ms": None,
+            "polarity_inverted": None,
+            "residual_db": None,
+            "residual_after_gain_match_db": None,
+            "verdict": "different audio",
+            "note": f"no match found with shifts up to {r(max_lag / sr, 2)} s, so offset, polarity and residuals are "
+            "null; a larger shift, or a match in only a tiny part of the sound's energy, would be missed",
+        }
     return {
         "offset_ms": r(lag / sr * 1000, 2),
         "polarity_inverted": sign < 0,
@@ -137,6 +185,14 @@ def compare(path_a, path_b) -> dict:
         summary.append(
             f"B is {abs(d['change']):.1f} LU {'louder' if d['change'] > 0 else 'quieter'} (integrated loudness)."
         )
+    # Short sounds are judged by their loudest moment, as in audio_batch_survey. It is also the only loudness there is
+    # when a file is too short or too quiet for an integrated value.
+    short = max(ra["duration_s"], rb["duration_s"]) <= SHORT_FILE_S
+    d = metrics.get("levels.lufs_momentary_max")
+    if d and abs(d["change"]) >= 0.5 and (short or "levels.lufs_integrated" not in metrics):
+        summary.append(
+            f"B's loudest moment is {abs(d['change']):.1f} LU {'louder' if d['change'] > 0 else 'quieter'} (momentary max)."
+        )
     d = metrics.get("duration_s")
     if d and abs(d["change"]) >= 0.01:
         summary.append(f"B is {abs(d['change']):.3f}s {'longer' if d['change'] > 0 else 'shorter'}.")
@@ -145,10 +201,7 @@ def compare(path_a, path_b) -> dict:
         summary.append(
             f"B is {'brighter' if d['change'] > 0 else 'darker'} (spectral centroid {d['a']:.0f} -> {d['b']:.0f} Hz)."
         )
-    lufs_change = (metrics.get("levels.lufs_integrated") or {}).get("change") or 0
-    for band, change in bands.items():
-        if abs(change - lufs_change) >= 3:
-            summary.append(f"{band} band {change:+.1f} dB (vs {lufs_change:+.1f} overall).")
+    summary += _balance_lines(_band_balance(pa, sr_a), _band_balance(pb, sr_b), bands)
     d = metrics.get("pitch.median_hz")
     if d and abs(d["change_cents"]) >= 20:
         summary.append(f"Pitch moved {d['change_cents']:+.0f} cents.")
