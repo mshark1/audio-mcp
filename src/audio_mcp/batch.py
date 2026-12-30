@@ -80,9 +80,18 @@ def _find_reference(paths: list[Path], reference: str, target: str | list[str]) 
     )
 
 
-def _compare_to_reference(rows: list[dict], ref: Path) -> list[str]:
+def _compare_to_reference(rows: list[dict], ref: Path, target: str | list[str]) -> list[str]:
     """Add `vs_reference` to every row and return findings that state the order, without judging it."""
     base = next(row for row in rows if row["file"] == str(ref))
+    folder = resolve_path(target) if isinstance(target, str) else None
+    same_name = Counter(name for _, name in {(row["file"], row["name"]) for row in rows})
+
+    def label_of(row: dict) -> str:  # a name shared by several files says nothing, so show where the file is
+        if same_name[row["name"]] == 1:
+            return row["name"]
+        return Path(row["file"]).relative_to(folder).as_posix() if folder else row["file"]
+
+    base_name = label_of(base)
     louder, quieter, level, silent = [], [], [], []
     for row in rows:
         diff = {
@@ -93,26 +102,26 @@ def _compare_to_reference(rows: list[dict], ref: Path) -> list[str]:
         if row["file"] == str(ref):
             continue
         if diff["lufs_momentary_max"] is None:
-            silent.append(row["name"])
+            silent.append(label_of(row))
             continue
         d = round(diff["lufs_momentary_max"], 1) + 0.0  # sort by the number shown, so the two always agree
         group = level if abs(d) <= REFERENCE_LEVEL_LU else louder if d > 0 else quieter
-        group.append((d, row["name"]))
+        group.append((d, label_of(row)))
     if base["lufs_momentary_max"] is None:
-        return [f"{base['name']} is silent, so no loudness can be compared with it. Pass another `reference`."]
+        return [f"{base_name} is silent, so no loudness can be compared with it. Pass another `reference`."]
     if not (louder or quieter or level or silent):
-        return [f"{base['name']} is the only file surveyed, so there is nothing to compare with it."]
+        return [f"{base_name} is the only file surveyed, so there is nothing to compare with it."]
     findings = []
     for label, group in (
-        (f"Louder than {base['name']} at their loudest moment", louder),
-        (f"Quieter than {base['name']} at their loudest moment", quieter),
-        (f"Level with {base['name']} at their loudest moment (within {REFERENCE_LEVEL_LU:g} LU)", level),
+        (f"Louder than {base_name} at their loudest moment", louder),
+        (f"Quieter than {base_name} at their loudest moment", quieter),
+        (f"Level with {base_name} at their loudest moment (within {REFERENCE_LEVEL_LU:g} LU)", level),
     ):
         if group:
             group.sort(key=lambda g: -abs(g[0]))  # largest difference first
             findings.append(f"{label}: {_listed([f'{name} ({d:+.1f} LU)' for d, name in group])}.")
     if silent:
-        findings.append(f"Silent, so not compared with {base['name']}: {_listed(silent)}.")
+        findings.append(f"Silent, so not compared with {base_name}: {_listed(silent)}.")
     return findings
 
 
@@ -156,7 +165,7 @@ def survey(target: str | list[str], pattern: str = "*", reference: str | None = 
 
     findings, suggestions = [], []
     if ref is not None:
-        findings += _compare_to_reference(rows, ref)
+        findings += _compare_to_reference(rows, ref, target)
     compared_levels = len(findings)
     # Loudness: integrated LUFS where defined; for sets of short one-shots, momentary max loudness (any length).
     use_lufs = sum(row["lufs"] is not None for row in rows) >= 0.8 * len(rows)

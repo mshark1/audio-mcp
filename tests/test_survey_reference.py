@@ -123,6 +123,14 @@ def test_ambiguous_name_needs_a_path(tmp_path, monkeypatch):
     for ref in (str(tmp_path / "set" / "boss" / "alarm.wav"), "boss/alarm.wav", "set/boss/alarm.wav"):
         assert diffs(server.audio_batch_survey("set", reference=ref))["x"] == pytest.approx(3, abs=0.011)
     assert diffs(server.audio_batch_survey("set", reference="set/alarm.wav"))["x"] == pytest.approx(-3, abs=0.011)
+    # Findings must tell the two apart: by path within the folder, or in full for a list of files.
+    out = server.audio_batch_survey(folder, reference="boss/alarm.wav")
+    assert out["findings"][0] == (
+        "Louder than boss/alarm.wav at their loudest moment: alarm.wav (+6.0 LU), x.wav (+3.0 LU)."
+    )
+    top, boss = (str((tmp_path / "set" / p).resolve()) for p in ("alarm.wav", "boss/alarm.wav"))
+    out = server.audio_batch_survey([top, boss], reference=top)
+    assert out["findings"][0] == f"Quieter than {top} at their loudest moment: {boss} (-6.0 LU)."
 
 
 def test_same_file_listed_twice_is_not_ambiguous(tmp_path):
