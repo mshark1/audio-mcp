@@ -34,6 +34,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `audio_compare` could align two files on an overlap with almost none of the sound in it. Alignments now need at
   least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
 
+### Fixed
+- `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
+  low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
+
 ## [0.5.0] - 2026-12-26
 
 Fewer false reports on clean sounds, better event detection for sound effects, and an estimate of what a small speaker
