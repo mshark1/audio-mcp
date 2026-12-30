@@ -196,7 +196,9 @@ def audio_batch_process(
 def audio_compare(path_a: str, path_b: str) -> dict:
     """A/B two files: plain-language summary, metric deltas (loudness, peak, brightness, tempo, pitch),
     per-band level changes, spectral-shape similarity, issues fixed or introduced, and a null test
-    (aligns and subtracts) that tells whether B is identical, gain-changed, lightly or heavily changed.
+    (aligns and subtracts) that tells whether B is identical, gain-changed, lightly or heavily changed; for
+    "different audio" its offset, polarity and residuals are null. The summary names a band only if it changed
+    by 3 dB more or less than the whole file and isn't very faint; band_level_change_db has every band.
     Use after audio_process to verify an edit did what you intended and nothing else."""
     return compare_mod.compare(path_a, path_b)
 
