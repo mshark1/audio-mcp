@@ -39,6 +39,39 @@ def test_sine_levels_and_pitch(tmp_path):
     assert rep["levels"]["clipped_samples"] == 0
 
 
+@pytest.mark.parametrize("subtype", ["FLOAT", "PCM_16"])
+def test_content_upper_limit_is_independent_of_gain(tmp_path, subtype):
+    # Remove all bins above 8 kHz, then taper the ends to avoid transients in the edge frames.
+    sr = 48000
+    noise = np.random.default_rng(1).standard_normal(2 * sr)
+    bins = np.fft.rfft(noise)
+    bins[np.fft.rfftfreq(len(noise), 1 / sr) > 8000] = 0
+    limited = np.fft.irfft(bins) * np.hanning(len(noise))
+    limited *= 0.95 / np.max(np.abs(limited))
+
+    limits = []
+    for gain in (1.0, 1 / 8, 1 / 32):
+        path = tmp_path / f"limited-{gain}.wav"
+        sf.write(path, gain * limited, sr, subtype=subtype)
+        report = server.audio_analyze(str(path), pitch=False, rhythm=False)
+        limits.append(report["spectrum"]["content_upper_limit_hz"])
+        assert limits[-1] == pytest.approx(8000, abs=150)
+        assert "low-bitrate" in issue_text(report)
+    # PCM rounding can move the last bin above threshold; float should be stable.
+    if subtype == "FLOAT":
+        assert len(set(limits)) == 1
+
+
+@pytest.mark.parametrize(("subtype", "scale"), [("FLOAT", 0.01), ("PCM_16", 0.01), ("PCM_16", 1 / 32768)])
+def test_quiet_full_band_noise_still_reaches_nyquist(tmp_path, subtype, scale):
+    noise = np.random.default_rng(2).standard_normal(SR)
+    path = tmp_path / "full.wav"
+    sf.write(path, scale * noise, SR, subtype=subtype)
+    full = server.audio_analyze(str(path), pitch=False, rhythm=False)
+    assert full["spectrum"]["content_upper_limit_hz"] == SR / 2
+    assert "low-bitrate" not in issue_text(full)
+
+
 def test_lufs_reference_tone(tmp_path):
     # EBU reference: a 997 Hz sine at 0 dBFS reads -3.01 LUFS; at -6 dBFS, -9.03.
     rep = server.audio_analyze(write(tmp_path / "ref.wav", sine(997, 5.0, 0.5)), pitch=False, rhythm=False)
