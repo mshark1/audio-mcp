@@ -69,6 +69,17 @@ def test_clean_synthesized_sounds_have_no_false_reports(tmp_path):
             assert phrase not in text, (name, text)
 
 
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+@pytest.mark.parametrize("wave", ["saw", "square"])
+@pytest.mark.parametrize("note", ["A0", "E1", "G1"])
+def test_low_synthesized_notes_do_not_look_low_bitrate(tmp_path, note, wave, sr):
+    out = str(tmp_path / "low.wav")
+    server.audio_synthesize({"sample_rate": sr, "layers": [{"wave": wave, "freq": note, "duration": 1.0}]}, out)
+    rep = server.audio_analyze(out, pitch=False, rhythm=False)
+    assert "low-bitrate" not in messages(rep)
+    assert rep["spectrum"]["content_upper_limit_hz"] > 0.95 * sr / 2
+
+
 def bell_with_echo(sr=SR):
     """Eight strikes of four decaying partials (620 to 3348 Hz) with a filtered feedback echo, from issue #23."""
     n = sr * 5

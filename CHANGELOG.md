@@ -58,6 +58,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
 - `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
   low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
+- `audio_synthesize`: `saw`, `square` and `triangle` stopped at the 300th harmonic, so a 41 Hz saw had nothing above
+  12.4 kHz and `audio_analyze` suggested a low-bitrate source for it. Notes from 20 Hz up now have every harmonic below
+  half the sample rate.
 - `audio_analyze` no longer counts empty frequency bins as content on quiet recordings. Lowering the gain
   alone could push `content_upper_limit_hz` to half the sample rate and hide the bandwidth warning. (#29)
 

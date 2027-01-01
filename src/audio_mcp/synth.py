@@ -12,7 +12,8 @@ WAVES = ("sine", "square", "saw", "triangle", "noise", "pink", "brown", "impulse
 NOISES = ("noise", "pink", "brown")
 TEST_SIGNALS = ("impulse", "dc", "silence")  # exact signals: no default fade unless an envelope is given
 MAX_DURATION = 600.0
-MAX_HARMONICS = 300
+LOWEST_FULL_HZ = 20.0  # from here up, a note gets every harmonic below Nyquist
+HARMONIC_BLOCK = 1 << 14  # samples per block when summing harmonics; keeps temporary arrays small
 
 SPEC_HELP = """spec = {
   "sample_rate": 44100, "duration": <seconds, default: end of last layer>, "normalize_peak_db": -1 (null to skip),
@@ -63,6 +64,21 @@ def _colored_noise(n, rng, exponent, sr):
     return y / (np.max(np.abs(y)) or 1.0)
 
 
+def _harmonics(wave, freq, phase, nyq):
+    """Sum of the harmonics below Nyquist, sample by sample. A low note has hundreds of them (41 Hz at 48 kHz: 582), and
+    leaving out the top ones makes a clean sound look like a low-bitrate source."""
+    step = 2 if wave in ("square", "triangle") else 1  # these two have odd harmonics only
+    kmax = int(nyq / max(float(freq.min()), LOWEST_FULL_HZ))
+    turn = np.exp(1j * phase)
+    advance = turn**step  # multiplying by this moves from harmonic k to k + step; much cheaper than a sine for each
+    out = np.zeros(len(freq))
+    for k in range(1, kmax + 1, step):
+        amp = (-1) ** ((k - 1) // 2) / k**2 if wave == "triangle" else 1.0 / k
+        out += amp * turn.imag * (k * freq < nyq)
+        turn *= advance
+    return out
+
+
 def _oscillator(wave, freq, sr, rng, phase_deg=0.0, n=None):
     n = len(freq) if freq is not None else n
     if wave == "silence":
@@ -87,17 +103,11 @@ def _oscillator(wave, freq, sr, rng, phase_deg=0.0, n=None):
     phase = 2 * np.pi * np.concatenate(([0.0], np.cumsum(freq[:-1]))) / sr + np.deg2rad(phase_deg)
     if wave == "sine":
         return np.sin(phase)
-    nyq = sr / 2
-    kmax = int(min(MAX_HARMONICS, nyq / max(float(freq.min()), 1.0)))
-    out = np.zeros(n)
-    for k in range(1, kmax + 1):
-        if wave in ("square", "triangle") and k % 2 == 0:
-            continue
-        if wave == "triangle":
-            amp = (-1) ** ((k - 1) // 2) / k**2
-        else:
-            amp = 1.0 / k
-        out += amp * np.sin(k * phase) * (k * freq < nyq)  # band-limited: drop harmonics above Nyquist
+    out = np.empty(n)
+    for a in range(0, n, HARMONIC_BLOCK):
+        out[a : a + HARMONIC_BLOCK] = _harmonics(
+            wave, freq[a : a + HARMONIC_BLOCK], phase[a : a + HARMONIC_BLOCK], sr / 2
+        )
     scale = {"saw": 2 / np.pi, "square": 4 / np.pi, "triangle": 8 / np.pi**2}[wave]
     return out * scale
 
