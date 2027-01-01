@@ -69,6 +69,46 @@ def test_clean_synthesized_sounds_have_no_false_reports(tmp_path):
             assert phrase not in text, (name, text)
 
 
+def bell_with_echo(sr=SR):
+    """Eight strikes of four decaying partials (620 to 3348 Hz) with a filtered feedback echo, from issue #23."""
+    n = sr * 5
+    x = np.zeros(n)
+    for at in (0, 0.2, 0.4, 0.6, 1.5, 1.7, 1.9, 2.1):
+        for hz, level, d in ((620, 0.16, 0.9), (1240, 0.08, 0.6), (1711, 0.064, 0.4), (3348, 0.019, 0.15)):
+            t = np.arange(int(sr * d)) / sr
+            i = int(at * sr)
+            x[i : i + len(t)] += level * np.minimum(t / 0.002, (1e-4 / level) ** (t / d)) * np.sin(2 * np.pi * hz * t)
+    b, a = signal.butter(2, 2600 / (sr / 2))
+    wet, out, delay = x, x.copy(), int(0.19 * sr)
+    for _ in range(13):
+        wet = np.concatenate([np.zeros(delay), signal.lfilter(b, a, wet)])[:n]
+        out += 0.45 * wet
+        wet = 0.32 * wet
+    return out
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 88200, 96000])
+def test_clean_bell_with_echo_at_different_rates(tmp_path, sr):
+    x = 0.5 * bell_with_echo(sr)
+    rep = server.audio_analyze(write(tmp_path / "bell.wav", x, sr=sr))
+    assert "low-bitrate" not in messages(rep)
+    assert 3000 < rep["spectrum"]["content_upper_limit_hz"] < 4500
+
+
+@pytest.mark.parametrize("sr", [44100, 48000])
+@pytest.mark.parametrize("gain", [0.5, 0.7, 1.0])
+@pytest.mark.parametrize("subtype", ["FLOAT", "PCM_24", "PCM_16", "PCM_16 dithered", "PCM_U8"])
+def test_rounding_noise_does_not_make_a_bell_look_low_bitrate(tmp_path, subtype, gain, sr):
+    x = gain * bell_with_echo(sr)
+    if "dithered" in subtype:
+        rng = np.random.default_rng(1)
+        x = x + (rng.random(len(x)) - rng.random(len(x))) / 32768
+    rep = server.audio_analyze(write(tmp_path / "bell.wav", x, subtype.split()[0], sr), pitch=False, rhythm=False)
+    assert "low-bitrate" not in messages(rep)
+    if subtype != "PCM_U8":  # 8-bit noise fills the spectrum up to 24 kHz, so there the check never applies
+        assert 3000 < rep["spectrum"]["content_upper_limit_hz"] < 4000
+
+
 # ---------------------------------------------------------------- real faults
 
 
@@ -130,6 +170,38 @@ def test_band_limited_broadband_material_is_still_reported(tmp_path):
         rep = analyze(tmp_path, x)
         dark = rep["spectrum"]["brightness"] in ("very dark", "dark/warm")  # exempt before and after
         assert dark or "low-bitrate" in messages(rep), name
+
+
+def dense_music(seconds=4):
+    """Decaying sawtooth chords with noise hits: hundreds of partials up to the top."""
+    t = np.arange(SR * seconds) / SR
+    beat = t % 1
+    saws = sum(0.2 * signal.sawtooth(2 * np.pi * f * t) for f in (110, 220.5, 277.2, 329.6))
+    hits = 0.2 * np.exp(-40 * (t % 0.25)) * np.random.default_rng(2).standard_normal(len(t))
+    fade = np.clip(np.minimum(t, seconds - t) / 0.02, 0, 1)
+    return 0.7 * fade * (saws * np.exp(-1.5 * beat) + hits)
+
+
+@pytest.mark.parametrize("subtype", ["FLOAT", "PCM_16"])
+@pytest.mark.parametrize("limit", [5000, 8000, 11000, 15000])
+def test_band_limited_music_with_a_wide_dynamic_range_is_reported(tmp_path, limit, subtype):
+    x = lowpassed(dense_music(), limit)
+    t = np.arange(len(x)) / SR
+    swell = 10 ** (-20 * (1 + np.cos(2 * np.pi * t / 4)) / 20)  # 40 dB from quietest to loudest
+    # A loud plain beep, then the music 35 dB down: the loudest frames alone would look like a pure tone.
+    after_beep = x * 10 ** (-35 / 20)
+    after_beep[:SR] += 0.5 * np.hanning(SR) * np.sin(2 * np.pi * 1000 * t[:SR])
+    for name, y in {"steady": x, "quieter": 0.5 * x, "swelling": x * swell, "after a beep": after_beep}.items():
+        rep = analyze(tmp_path, y, subtype)
+        assert "low-bitrate" in messages(rep), (name, rep["spectrum"]["content_upper_limit_hz"])
+
+
+@pytest.mark.parametrize("rate", [8000, 16000, 22050])
+def test_upsampled_music_is_reported(tmp_path, rate):
+    clean = ("kaiser", 12.0)  # the default filter leaves images only 60 dB down
+    x = signal.resample_poly(dense_music(), rate // 50, SR // 50, window=clean)
+    x = signal.resample_poly(x, SR // 50, rate // 50, window=clean)
+    assert "low-bitrate" in messages(analyze(tmp_path, x, "PCM_16"))
 
 
 # ---------------------------------------------------------------- delivery and compare use the same counts

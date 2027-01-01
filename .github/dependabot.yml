@@ -1,0 +1,17 @@
+# Keeps the pinned versions current. Library dependencies in pyproject.toml are lower bounds, which the weekly CI run
+# tests against the newest releases, so only the pinned linter is listed here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    allow:
+      - dependency-name: ruff

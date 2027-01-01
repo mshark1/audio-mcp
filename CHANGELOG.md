@@ -16,6 +16,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of each one with a crossfade.
 - `audio_process` op `speed(factor | semitones)`: tape-style speed change, where length and pitch move together. Useful
   for variations of a sound effect.
+- `audio_batch_survey` parameter `reference`: for sets that are meant to differ in loudness, names one file to compare
+  the others with. Rows gain `vs_reference` (`lufs_momentary_max` and `lufs` differences), findings say which files are
+  louder, quieter or level, and no loudness fix is suggested. Without it, the only change is that a loudness fix's `why`
+  ends with "skip this if the files are meant to differ".
+- `audio_compare` has `levels.lufs_momentary_max` in `metrics`. When both files are short (up to 10 s), or integrated
+  loudness is undefined, `summary` also says how much louder B's loudest moment is. (#21)
+
+### Changed
+- `audio_compare`: when the null test's verdict is "different audio", `offset_ms`, `polarity_inverted`, `residual_db`
+  and `residual_after_gain_match_db` are now null, because unrelated sounds have none. `note`
+  says how far the search went. (#24)
+- `audio_compare`: band lines in `summary` end "(vs X for the whole file)" instead of "(vs X overall)". X is now the
+  K-weighted level change with silence included, not the change in integrated loudness. If only one file has audible
+  sound in its mono mix, one line says so instead. (#22)
+- `audio_view` no longer replaces an existing file at `save_to` unless the new optional parameter `overwrite` is true
+  (`--overwrite` on the command line). The tool is no longer marked read-only, because `save_to` writes a file.
+- `audio_batch_process` stops with an error, before writing anything, when two inputs would get the same output name or
+  an output would replace another input. Before, the later file silently replaced the earlier one. (#19, by @lord7a7)
+- `audio_batch_survey` and `audio_batch_process`: `pattern` can no longer contain `..` or an absolute path. Pass the
+  other folder as `target` instead.
+- `audio_analyze`: `silence` is now measured per channel, and a moment is silent only when every channel is. When
+  the channels carry unrelated hiss, `noise_floor_dbfs` reads about 3 dB higher than before. (#20, by @lord7a7)
+
+### Security
+- With `AUDIO_MCP_ALLOWED_DIRS` set, a batch `pattern` such as `../other/*` could reveal the names (not the contents) of
+  audio files outside the allowed folders.
+
+### Fixed
+- `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized bell with echo at 44.1 kHz. (#30)
+- `audio_analyze` no longer reports stereo audio as silent when its channels cancel each other out, or when a quiet sound
+  is in only one channel. (#20, by @lord7a7)
+- `audio_compare` listed bands in `summary` that had only changed because of silence, or that were far too faint to
+  matter. It now lists a band when its balance with the rest changed and it is within 40 dB of the total in either
+  file. `band_level_change_db` is unchanged. (#22)
+- `audio_compare` could align two files on an overlap with almost none of the sound in it. Alignments now need at
+  least 1% of each file's energy, so a file trimmed down to less than that reads as "different audio". (#24)
+- `audio_analyze` no longer counts 16-bit rounding noise in a fading tail as partials, which could make it suggest a
+  low-bitrate source for a clean synthesized sound such as a bell with an echo. (#23)
+- `audio_analyze` no longer counts empty frequency bins as content on quiet recordings. Lowering the gain
+  alone could push `content_upper_limit_hz` to half the sample rate and hide the bandwidth warning. (#29)
 
 ## [0.5.0] - 2026-12-26
 

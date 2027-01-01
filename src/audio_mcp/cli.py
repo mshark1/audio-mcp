@@ -38,6 +38,7 @@ def main(argv=None):
     v.add_argument("--end", type=float)
     v.add_argument("--linear", action="store_true")
     v.add_argument("--pitch", action="store_true")
+    v.add_argument("--overwrite", action="store_true")
 
     m = sub.add_parser("melody", help="transcribe a monophonic line to notes")
     m.add_argument("path")
@@ -84,6 +85,7 @@ def main(argv=None):
                 None,
                 args.pitch,
                 args.out,
+                args.overwrite,
             )
             result = {"image": str(Path(args.out).resolve())}
         elif args.cmd == "melody":

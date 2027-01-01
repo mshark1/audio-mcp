@@ -12,6 +12,7 @@ from . import loudness
 from . import pitch as pitch_mod
 from .audio_io import Audio, AudioError, open_source, resolve_path
 from .dsp import (
+    POW_FLOOR,
     amp_db,
     describe_hz,
     frame_rms,
@@ -36,7 +37,9 @@ BANDS = (
 )
 SILENCE_DB = -60.0
 PHASE_PROBLEM_CORRELATION = -0.3  # below this, mono playback loses substantial level
-FEW_PARTIALS = 15  # at most this many spectral peaks per frame is a synthetic tone or chord, not a recording
+# Heuristic based on the median peak count, not proof of a synthetic source. A clean bell with echo at 44.1 kHz
+# reaches 16, and 16.5 with PCM_16 dither (#30).
+FEW_PARTIALS = 17
 NOISE_PEAKS = 40  # noise fills every frame with hundreds of small peaks; tones and their overtones stay below this
 # Small-speaker estimate: what is left of a sound above a fixed high-pass. 500 Hz and 4th order are our own round
 # numbers, not a measured device. We found no published measurement giving one typical cutoff and slope, and devices
@@ -60,8 +63,8 @@ class SpectralProfile:
     flatness: np.ndarray  # per frame
     frame_db: np.ndarray  # per frame level
     noise_db: np.ndarray  # per frame broadband level, read between the partials
-    peaks_60: np.ndarray  # per frame count of spectral peaks within 60 dB of the strongest
-    peaks_80: np.ndarray  # same, within 80 dB
+    peaks_60: np.ndarray  # per frame count of spectral peaks within 60 dB of the strongest and above POW_FLOOR
+    peaks_80: np.ndarray  # same, within 80 dB and at any level
 
     def few_partials(self) -> bool:
         """True for a tone, chord or glide made of a few partials, however its spectrum looks when averaged."""
@@ -114,7 +117,9 @@ def spectral_profile(mono, sr: int, n_fft: int = 8192, hop: int = 2048) -> Spect
         # A peak is the largest bin among its 5 neighbours on each side, which skips the window's sidelobes.
         is_peak = mag == ndimage.maximum_filter1d(mag, 11, axis=1)
         top = mag.max(axis=1, keepdims=True)
-        peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3), axis=1))
+        # POW_FLOOR (-120 dB) leaves out 16-bit rounding noise, which adds peaks to the fading tail of a clean sound.
+        # At this FFT size its strongest bins reach about -125 dB, or -120 dB with dither, so at most a stray one counts.
+        peaks_60.append(np.count_nonzero(is_peak & (mag > top * 1e-3) & (p > POW_FLOOR), axis=1))
         peaks_80.append(np.count_nonzero(is_peak & (mag > top * 1e-4), axis=1))
     return SpectralProfile(
         freqs,
@@ -132,7 +137,7 @@ def band_levels_db(profile: SpectralProfile) -> dict:
     return {name: r(pow_db(p[(f >= lo) & (f < hi)].sum()), 1) for name, lo, hi in BANDS}
 
 
-def spectrum_stats(profile: SpectralProfile, duration: float) -> dict:
+def spectrum_stats(profile: SpectralProfile, duration: float, subtype: str = "") -> dict:
     f, p = profile.freqs, profile.power
     total = p.sum()
     if total <= 1e-14:
@@ -143,11 +148,22 @@ def spectrum_stats(profile: SpectralProfile, duration: float) -> dict:
     active = profile.frame_db > max(float(profile.frame_db.max()) - 50.0, -70.0)
     flatness = float(np.median(profile.flatness[active])) if active.any() else 0.0
 
-    pdb = pow_db(p)
-    smooth = ndimage.uniform_filter1d(pdb, 5)
-    above = np.flatnonzero(smooth > smooth.max() - 70.0)
+    # Measure bandwidth relative to the peak before applying the dB floor. Otherwise a quiet
+    # spectrum can put the -70 dB threshold below the floor and count even empty bins.
+    peak = p.max()
+    smooth = ndimage.uniform_filter1d(pow_db(p / peak), 5)
+    strongest = smooth.max()
+    cutoff = strongest - 70.0
+    if subtype == "PCM_16" and active.any():
+        # Rounding noise can fall inside the 70 dB window. Use the -120 dB per-bin floor
+        # only with active audio: near one quantization step it can leave just the DC bias.
+        floor = pow_db(POW_FLOOR / peak)
+        if floor < strongest:
+            cutoff = max(cutoff, floor)
+    above = np.flatnonzero(smooth > cutoff)
     upper = float(f[above[-1]]) if above.size else 0.0
 
+    pdb = pow_db(p)
     peaks, props = signal.find_peaks(pdb, prominence=10.0, distance=3)
     order = np.argsort(pdb[peaks])[::-1][:6]
     df = f[1] - f[0]
@@ -350,17 +366,23 @@ def loudness_shape(mono, sr: int, segments: int = 40) -> dict:
     }
 
 
-def silence_stats(mono, sr: int, offset: float = 0.0) -> dict:
+def silence_stats(samples, sr: int, offset: float = 0.0) -> dict:
     hop = max(1, int(0.01 * sr))
-    hop = min(hop, len(mono))
-    rms = frame_rms(mono, hop, hop)
-    tail = len(mono) % hop
+    hop = min(hop, len(samples))
+
+    # Match quiet_spans: a frame is silent only when every channel is quiet.
+    # Downmixing first can cancel opposite-polarity channels.
+    def level(x):
+        return np.max([frame_rms(channel, hop, hop) for channel in x.T], axis=0)
+
+    rms = level(samples)
+    tail = len(samples) % hop
     if tail:
         # Judge the remainder by the last full hop: over only a few samples, one ordinary noise peak would count as sound.
-        rms = np.append(rms, frame_rms(mono[-hop:], hop, hop))
+        rms = np.append(rms, level(samples[-hop:]))
     lv = amp_db(rms)
     active = lv > SILENCE_DB
-    dur = len(mono) / sr
+    dur = len(samples) / sr
     if not active.any():
         return {"all_silent": True, "threshold_dbfs": SILENCE_DB}
     first = int(np.argmax(active))
@@ -374,7 +396,7 @@ def silence_stats(mono, sr: int, offset: float = 0.0) -> dict:
         "threshold_dbfs": SILENCE_DB,
         "leading_s": r(first * hop / sr, 3),
         "trailing_s": r(max(0.0, dur - (last + 1) * hop / sr), 3),
-        "silent_fraction": r(1.0 - active_samples / len(mono), 3),
+        "silent_fraction": r(1.0 - active_samples / len(samples), 3),
         "gap_count": len(gaps),
         "gaps_s": [[r(a * hop / sr + offset, 2), r(b * hop / sr + offset, 2)] for a, b in gaps[:10]],
         "noise_floor_dbfs": r(np.percentile(inner, 5), 1),
@@ -638,10 +660,10 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     rep["levels"] = level_stats(audio)
     rep["small_speaker"] = small_speaker_stats(audio.samples, audio.sr, rep["levels"]["lufs_momentary_max"])
     rep["loudness_shape"] = loudness_shape(mono, audio.sr)
-    rep["silence"] = silence_stats(mono, audio.sr, audio.offset)
+    rep["silence"] = silence_stats(audio.samples, audio.sr, audio.offset)
     if audio.channels == 2:
         rep["stereo"] = stereo_stats(audio.samples)
-    rep["spectrum"] = spectrum_stats(profile, audio.duration)
+    rep["spectrum"] = spectrum_stats(profile, audio.duration, audio.subtype)
     if pitch:
         rep["pitch"] = pitch_mod.summary(*pitch_mod.track(mono, audio.sr))
         if likely_polyphonic(rep["spectrum"].get("spectral_peaks", [])):

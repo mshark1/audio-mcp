@@ -1,6 +1,7 @@
 """Contract: every tool, on any input, either succeeds or raises AudioError with a message. Never anything else."""
 
 import itertools
+import os
 
 import numpy as np
 import pytest
@@ -189,10 +190,69 @@ def test_allowed_dirs_sandbox(tmp_path, monkeypatch):
         lambda: server.audio_process(str(inside / "x.wav"), [{"op": "mix", "path": str(outside / "x.wav")}]),
         lambda: server.audio_view(str(inside / "x.wav"), save_to=str(outside / "v.png")),
         lambda: server.audio_batch_survey(str(outside)),
+        lambda: server.audio_batch_survey(str(inside), reference=str(outside / "x.wav")),
+        lambda: server.audio_batch_survey(str(inside), reference="../outside/x.wav"),
     ):
         with pytest.raises(AudioError, match="not allowed"):
             call()
     assert not (outside / "y.wav").exists() and not (outside / "v.png").exists()
+
+
+@pytest.mark.parametrize("pattern", ["../outside/*", "..", "a/../../outside/*", "..\\outside\\*", "/*", "C:/*"])
+def test_batch_pattern_cannot_leave_the_folder(tmp_path, pattern):
+    if pattern == "C:/*" and os.name != "nt":
+        pytest.skip("a drive letter is only special on Windows")
+    inside, outside = tmp_path / "inside", tmp_path / "outside"
+    for d in (inside, outside):
+        d.mkdir()
+        sf.write(str(d / f"{d.name}.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    out = tmp_path / "results" / "nested"
+    for call in (
+        lambda: server.audio_batch_survey(str(inside), pattern=pattern),
+        lambda: server.audio_batch_process(str(inside), [{"op": "gain", "db": -1}], str(out), pattern=pattern),
+    ):
+        with pytest.raises(AudioError, match="must stay inside") as e:
+            call()
+        assert "outside.wav" not in str(e.value)
+    assert not out.parent.exists()
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "***", "a**", "[", "\0"])
+def test_odd_batch_patterns_fail_cleanly(tmp_path, pattern):
+    sf.write(str(tmp_path / "x.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    check(lambda: server.audio_batch_survey(str(tmp_path), pattern=pattern))
+
+
+def test_sandboxed_batch_does_not_name_files_behind_links(tmp_path, monkeypatch):
+    inside, outside = tmp_path / "inside", tmp_path / "outside"
+    for d in (inside, outside):
+        d.mkdir()
+        sf.write(str(d / f"{d.name}.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    try:
+        (inside / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't create symlinks")
+    monkeypatch.setenv("AUDIO_MCP_ALLOWED_DIRS", str(inside))
+    assert "outside.wav" not in str(server.audio_batch_survey(str(inside)))
+    with pytest.raises(AudioError, match="No audio files") as e:
+        server.audio_batch_survey(str(inside), pattern="link/*")
+    assert "outside.wav" not in str(e.value)
+
+
+def test_view_does_not_overwrite_unless_asked(tmp_path):
+    src = tmp_path / "x.wav"
+    sf.write(str(src), signal_for("sine", SR, 1).astype(np.float32), SR)
+    target = tmp_path / "notes.txt"
+    target.write_text("precious")
+    with pytest.raises(AudioError, match="already exists.*overwrite=true"):
+        server.audio_view(str(src), save_to=str(target))
+    assert target.read_text() == "precious"
+    server.audio_view(str(src), save_to=str(target), overwrite=True)
+    assert target.read_bytes()[:4] == b"\x89PNG"
+    for bad in (tmp_path, target / "under_a_file.png"):  # a folder, and a path below a file
+        with pytest.raises(AudioError) as e:
+            server.audio_view(str(src), save_to=str(bad), overwrite=True)
+        assert "Internal error" not in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -216,3 +276,27 @@ def test_check_delivery_odd_inputs(tmp_path, spec, kind, n):
             assert rep["verdict"] == "fail"
 
     check(run)
+
+
+@pytest.mark.parametrize("kind,n", list(itertools.product(KINDS, LENGTHS)))
+def test_survey_against_an_odd_reference(tmp_path, kind, n):
+    sf.write(str(tmp_path / "ref.wav"), signal_for(kind, n, 1).astype(np.float32), SR, subtype="PCM_24")
+    sf.write(str(tmp_path / "other.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    out = server.audio_batch_survey(str(tmp_path), reference="ref.wav")  # must succeed, whatever the reference holds
+    diffs = {f["name"]: f["vs_reference"] for f in out["files"]}
+    if kind == "silence":
+        assert diffs["other.wav"] == {"lufs_momentary_max": None, "lufs": None}
+    if n < 0.4 * SR:
+        assert diffs["other.wav"]["lufs"] is None
+
+
+@pytest.mark.parametrize(
+    "reference", ["", " ", ".", "..", "/", "*", "missing.wav", "sub/x.wav", "x", "~nobody/x.wav", "a\0/x.wav", "\0"]
+)
+@pytest.mark.parametrize("as_list", [False, True])
+def test_bad_survey_reference_fails_cleanly(tmp_path, reference, as_list):
+    path = tmp_path / "x.wav"
+    sf.write(str(path), np.zeros(SR, dtype=np.float32), SR)
+    with pytest.raises(AudioError, match="not one of the 1 files surveyed.*x.wav") as e:
+        server.audio_batch_survey([str(path)] if as_list else str(tmp_path), reference=reference)
+    assert "Internal error" not in str(e.value)

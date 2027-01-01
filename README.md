@@ -98,7 +98,7 @@ It can also describe sounds and transcribe melodies:
 | `audio_compare` | A/B summary, metric deltas, per-band dB changes, issues fixed or introduced, and a **null test** (identical? only a gain change? lightly changed?) |
 | `audio_process` | An ordered chain of edits written to a **new** file: gain, peak/LUFS normalize, true-peak limiter, compressor, noise reduction, RMS normalize, trim, fades, crop, pad, high/low-pass, peaking EQ, shelves, DC removal, polarity, mono/stereo, resample, reverse, seamless-loop crossfade, pause shortening, tape-style speed/pitch change, mix, append |
 | `audio_split` | Cuts one recording into separate, named files at quiet gaps or at exact times, with a dry run to preview the clips |
-| `audio_batch_survey` | Audits a folder for consistency (loudness outliers, mixed sample rates/channels/formats, uneven leading silence) and returns ready-to-run fixes |
+| `audio_batch_survey` | Audits a folder for consistency (loudness outliers, mixed sample rates/channels/formats, uneven leading silence) and returns ready-to-run fixes. For sets meant to differ in loudness, `reference="alarm.wav"` reports how far each file sits above or below that one instead |
 | `audio_batch_process` | Applies one edit chain to many files and writes them to an output folder |
 | `audio_synthesize` | Declarative synth: band-limited oscillators with phase control, noise colours (pink/brown loop seamlessly), sweeps, ADSR, vibrato, tremolo, filters, pan, note sequences, plus exact test signals (impulse, DC, silence) |
 | `audio_info` | Metadata for a file, or a listing of the audio files in a folder |

@@ -55,7 +55,7 @@ def demo_design_sfx():
     print(f"wrote {Path(res['output']).name}: {res['duration_s']}s, peak {res['peak_dbfs']} dBFS")
     for line in server.audio_events(res["output"], split_on_onsets=False)["as_text"]:
         print("  event:", line)
-    server.audio_view(res["output"], save_to=str(OUT / "1_power_down.png"), pitch_overlay=True)
+    server.audio_view(res["output"], save_to=str(OUT / "1_power_down.png"), overwrite=True, pitch_overlay=True)
 
 
 def demo_melody():
@@ -96,7 +96,7 @@ def demo_real_sound():
     print(f"rhythm: {rep['rhythm']['onset_count']} onsets, {rep['rhythm']['timing']}")
     for i in rep["issues"]:
         print(f"  [{i['severity']}] {i['message']}")
-    server.audio_view(str(MEDIA / "Alarm01.wav"), save_to=str(OUT / "3_alarm.png"))
+    server.audio_view(str(MEDIA / "Alarm01.wav"), save_to=str(OUT / "3_alarm.png"), overwrite=True)
 
 
 def demo_batch():
@@ -174,8 +174,8 @@ def demo_cleanup():
         )
     except Exception as e:
         print("(transcription unavailable:", e, ")")
-    server.audio_view(str(raw_path), kind="spectrogram", save_to=str(OUT / "5_voice_raw.png"))
-    server.audio_view(res["output"], kind="spectrogram", save_to=str(OUT / "5_voice_fixed.png"))
+    server.audio_view(str(raw_path), kind="spectrogram", save_to=str(OUT / "5_voice_raw.png"), overwrite=True)
+    server.audio_view(res["output"], kind="spectrogram", save_to=str(OUT / "5_voice_fixed.png"), overwrite=True)
 
 
 if __name__ == "__main__":

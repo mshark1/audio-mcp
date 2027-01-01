@@ -39,6 +39,39 @@ def test_sine_levels_and_pitch(tmp_path):
     assert rep["levels"]["clipped_samples"] == 0
 
 
+@pytest.mark.parametrize("subtype", ["FLOAT", "PCM_16"])
+def test_content_upper_limit_is_independent_of_gain(tmp_path, subtype):
+    # Remove all bins above 8 kHz, then taper the ends to avoid transients in the edge frames.
+    sr = 48000
+    noise = np.random.default_rng(1).standard_normal(2 * sr)
+    bins = np.fft.rfft(noise)
+    bins[np.fft.rfftfreq(len(noise), 1 / sr) > 8000] = 0
+    limited = np.fft.irfft(bins) * np.hanning(len(noise))
+    limited *= 0.95 / np.max(np.abs(limited))
+
+    limits = []
+    for gain in (1.0, 1 / 8, 1 / 32):
+        path = tmp_path / f"limited-{gain}.wav"
+        sf.write(path, gain * limited, sr, subtype=subtype)
+        report = server.audio_analyze(str(path), pitch=False, rhythm=False)
+        limits.append(report["spectrum"]["content_upper_limit_hz"])
+        assert limits[-1] == pytest.approx(8000, abs=150)
+        assert "low-bitrate" in issue_text(report)
+    # PCM rounding can move the last bin above threshold; float should be stable.
+    if subtype == "FLOAT":
+        assert len(set(limits)) == 1
+
+
+@pytest.mark.parametrize(("subtype", "scale"), [("FLOAT", 0.01), ("PCM_16", 0.01), ("PCM_16", 1 / 32768)])
+def test_quiet_full_band_noise_still_reaches_nyquist(tmp_path, subtype, scale):
+    noise = np.random.default_rng(2).standard_normal(SR)
+    path = tmp_path / "full.wav"
+    sf.write(path, scale * noise, SR, subtype=subtype)
+    full = server.audio_analyze(str(path), pitch=False, rhythm=False)
+    assert full["spectrum"]["content_upper_limit_hz"] == SR / 2
+    assert "low-bitrate" not in issue_text(full)
+
+
 def test_lufs_reference_tone(tmp_path):
     # EBU reference: a 997 Hz sine at 0 dBFS reads -3.01 LUFS; at -6 dBFS, -9.03.
     rep = server.audio_analyze(write(tmp_path / "ref.wav", sine(997, 5.0, 0.5)), pitch=False, rhythm=False)
@@ -86,11 +119,37 @@ def test_click_train_tempo_and_onsets(tmp_path):
     assert rep["rhythm"]["first_onsets_s"][1] == pytest.approx(0.5, abs=0.03)
 
 
+@pytest.mark.parametrize(("left", "right", "balance"), [(1, 0.5, 6.02), (0.5, 1, -6.02)])
+def test_stereo_gain_imbalance(tmp_path, left, right, balance):
+    # A 2:1 amplitude ratio gives a 3:1 mid/side ratio. Folding to mono
+    # retains (3/4)^2 / ((1 + 1/4) / 2) = 90% of the mean channel power.
+    tone = sine(300, 1.0, 0.5)
+    path = write(tmp_path / "balance.wav", np.column_stack((left * tone, right * tone)))
+    stereo = server.audio_analyze(path, pitch=False, rhythm=False)["stereo"]
+    assert stereo["balance_db"] == pytest.approx(balance, abs=0.01)
+    assert stereo["side_to_mid_db"] == pytest.approx(-9.54, abs=0.05)
+    assert stereo["mono_sum_change_db"] == pytest.approx(-0.46, abs=0.01)
+
+
 def test_out_of_phase_stereo(tmp_path):
     s = sine(300, 1.0, 0.5)
     rep = server.audio_analyze(write(tmp_path / "phase.wav", np.stack([s, -s], axis=1)), pitch=False, rhythm=False)
     assert rep["stereo"]["correlation"] == pytest.approx(-1.0, abs=0.01)
     assert "out of phase" in issue_text(rep)
+    assert not rep["silence"].get("all_silent")
+    assert rep["silence"]["silent_fraction"] == 0
+    assert "audio is silent" not in issue_text(rep)
+
+
+def test_silence_follows_active_channel_including_partial_tail(tmp_path):
+    # A quiet but audible signal on just one side drops below -60 dBFS when averaged.
+    x = np.zeros((1680, 2))
+    x[1600:, 1] = 0.0018
+    path = write(tmp_path / "right.wav", x, sr=16000)
+    stats = server.audio_analyze(path, pitch=False, rhythm=False)["silence"]
+    assert not stats.get("all_silent")
+    assert stats["leading_s"] == 0.1
+    assert stats["trailing_s"] == 0
 
 
 def test_silence_includes_partial_final_frame(tmp_path):
@@ -614,3 +673,38 @@ def test_long_ogg_save_does_not_crash(tmp_path):
     y, sr2 = sf.read(str(out))
     assert sr2 == sr and y.shape == (90 * sr, 2)
     assert abs(float(np.abs(y).max()) - 0.1) < 0.01
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_batch_rejects_colliding_output_names_before_writing(tmp_path, overwrite):
+    paths = []
+    for folder, hz in [("one", 220), ("two", 440)]:
+        (tmp_path / folder).mkdir()
+        paths.append(write(tmp_path / folder / "tone.wav", sine(hz, 0.1)))
+    out = tmp_path / "out"
+    with pytest.raises(AudioError, match="same output"):
+        server.audio_batch_process(paths, [{"op": "gain", "db": -3}], str(out), overwrite=overwrite)
+    assert not (out / "tone.wav").exists()
+
+
+def test_batch_preserves_same_names_in_distinct_subfolders(tmp_path):
+    source = tmp_path / "source"
+    for folder in ["one", "two"]:
+        (source / folder).mkdir(parents=True)
+        write(source / folder / "tone.wav", sine(440, 0.1))
+    out = tmp_path / "out"
+    result = server.audio_batch_process(str(source), [{"op": "gain", "db": -3}], str(out))
+    assert result["processed"] == 2
+    assert (out / "one/tone.wav").exists() and (out / "two/tone.wav").exists()
+
+
+def test_batch_does_not_replace_a_later_input(tmp_path):
+    nested = tmp_path / "out"
+    nested.mkdir()
+    write(tmp_path / "tone.wav", sine(220, 0.1))
+    original = nested / "tone.wav"
+    write(original, sine(440, 0.1))
+    before = original.read_bytes()
+    with pytest.raises(AudioError, match="another input"):
+        server.audio_batch_process(str(tmp_path), [{"op": "gain", "db": -3}], str(nested), overwrite=True)
+    assert original.read_bytes() == before

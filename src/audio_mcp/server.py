@@ -92,7 +92,7 @@ def audio_timeline(path: str, segments: int = 24, start: float | None = None, en
     return analysis.timeline(path, segments, start, end)
 
 
-@tool(annotations=READ_ONLY)
+@tool(annotations=WRITES_FILE)  # only with save_to, but the hint covers every call the tool can make
 def audio_view(
     path: str,
     kind: str = "both",
@@ -102,17 +102,21 @@ def audio_view(
     max_freq: float | None = None,
     pitch_overlay: bool = False,
     save_to: str | None = None,
+    overwrite: bool = False,
 ) -> Image:
     """Render a picture of the sound. kind: 'both' (waveform above spectrogram), 'waveform' or 'spectrogram'.
     Spectrogram: time left to right, frequency bottom to top, brighter = louder. Horizontal lines are pitched
     tones/harmonics, vertical stripes are clicks/transients, diffuse haze is noise. Red dashed lines on the
     waveform mark 0 dBFS (clipping). Zoom with start/end; pitch_overlay draws the detected f0 in cyan.
-    save_to optionally also writes the PNG to disk."""
+    save_to optionally also writes the PNG to disk; an existing file is only replaced with overwrite=true."""
+    out = audio_io.check_writable(save_to, overwrite) if save_to else None
     png = render_mod.render(audio_io.load(path, start, end), kind, freq_scale, max_freq, pitch_overlay)
-    if save_to:
-        out = audio_io.resolve_path(save_to)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(png)
+    if out:
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(png)
+        except OSError as e:
+            raise AudioError(f"Could not write {out}: {e}") from None
     return Image(data=png, format="png")
 
 
@@ -164,14 +168,18 @@ def audio_transcribe(
 
 
 @tool(annotations=READ_ONLY)
-def audio_batch_survey(target: str | list[str], pattern: str = "*") -> dict:
+def audio_batch_survey(target: str | list[str], pattern: str = "*", reference: str | None = None) -> dict:
     """Analyze a folder (recursive; filter with a glob `pattern` like "*.wav" or "footstep*") or a list of
     files, and report how consistent they are: loudness outliers, short sounds (up to 10 s) whose loudest moments
     differ by more than 5 dB, mixed sample rates/channels/formats,
     inconsistent leading silence, files with problems. Includes `suggested_fixes` with ready-to-use
     operations for audio_batch_process (if a fix has `target`, pass that file list instead of the folder), and a
-    per-file table (including each file's estimated small-speaker loss)."""
-    return batch.survey(target, pattern)
+    per-file table (including each file's estimated small-speaker loss).
+    reference: for sets that are MEANT to differ in loudness (an alarm above a warning above an info blip), the
+    name or path of one file in the set, e.g. "alarm.wav". Each row then gains `vs_reference` (LU above or below
+    that file, by loudest moment and by integrated loudness; null if not measurable), the findings say which files
+    are louder, quieter or level (within 0.5 LU), and loudness differences are neither faulted nor given a fix."""
+    return batch.survey(target, pattern, reference)
 
 
 @tool(annotations=WRITES_FILE)
@@ -194,9 +202,11 @@ def audio_batch_process(
 
 @tool(annotations=READ_ONLY)
 def audio_compare(path_a: str, path_b: str) -> dict:
-    """A/B two files: plain-language summary, metric deltas (loudness, peak, brightness, tempo, pitch),
+    """A/B two files: plain-language summary, metric deltas (loudness, loudest moment, peak, brightness, tempo, pitch),
     per-band level changes, spectral-shape similarity, issues fixed or introduced, and a null test
-    (aligns and subtracts) that tells whether B is identical, gain-changed, lightly or heavily changed.
+    (aligns and subtracts) that tells whether B is identical, gain-changed, lightly or heavily changed; for
+    "different audio" its offset, polarity and residuals are null. The summary names a band only if it changed
+    by 3 dB more or less than the whole file and isn't very faint; band_level_change_db has every band.
     Use after audio_process to verify an edit did what you intended and nothing else."""
     return compare_mod.compare(path_a, path_b)
 
