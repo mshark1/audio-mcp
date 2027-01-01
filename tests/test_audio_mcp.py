@@ -626,3 +626,38 @@ def test_long_ogg_save_does_not_crash(tmp_path):
     y, sr2 = sf.read(str(out))
     assert sr2 == sr and y.shape == (90 * sr, 2)
     assert abs(float(np.abs(y).max()) - 0.1) < 0.01
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_batch_rejects_colliding_output_names_before_writing(tmp_path, overwrite):
+    paths = []
+    for folder, hz in [("one", 220), ("two", 440)]:
+        (tmp_path / folder).mkdir()
+        paths.append(write(tmp_path / folder / "tone.wav", sine(hz, 0.1)))
+    out = tmp_path / "out"
+    with pytest.raises(AudioError, match="same output"):
+        server.audio_batch_process(paths, [{"op": "gain", "db": -3}], str(out), overwrite=overwrite)
+    assert not (out / "tone.wav").exists()
+
+
+def test_batch_preserves_same_names_in_distinct_subfolders(tmp_path):
+    source = tmp_path / "source"
+    for folder in ["one", "two"]:
+        (source / folder).mkdir(parents=True)
+        write(source / folder / "tone.wav", sine(440, 0.1))
+    out = tmp_path / "out"
+    result = server.audio_batch_process(str(source), [{"op": "gain", "db": -3}], str(out))
+    assert result["processed"] == 2
+    assert (out / "one/tone.wav").exists() and (out / "two/tone.wav").exists()
+
+
+def test_batch_does_not_replace_a_later_input(tmp_path):
+    nested = tmp_path / "out"
+    nested.mkdir()
+    write(tmp_path / "tone.wav", sine(220, 0.1))
+    original = nested / "tone.wav"
+    write(original, sine(440, 0.1))
+    before = original.read_bytes()
+    with pytest.raises(AudioError, match="another input"):
+        server.audio_batch_process(str(tmp_path), [{"op": "gain", "db": -3}], str(nested), overwrite=True)
+    assert original.read_bytes() == before
