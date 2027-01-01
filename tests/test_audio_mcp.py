@@ -278,6 +278,22 @@ def test_short_clip_and_missing_file(tmp_path):
         server.audio_analyze(str(tmp_path / "nope.wav"))
 
 
+@pytest.mark.parametrize(
+    "wave, scale, power", [("saw", 2 / np.pi, 1), ("square", 4 / np.pi, 1), ("triangle", 8 / np.pi**2, 2)]
+)
+def test_low_notes_have_every_harmonic_below_nyquist(wave, scale, power):
+    """One second at 48 kHz puts harmonic k of 40 Hz exactly on bin 40k, so its level can be read off and compared with
+    the Fourier series of the waveform."""
+    layer = {"wave": wave, "freq": 40, "duration": 1.0, "envelope": {"attack": 0, "release": 0}}
+    x, sr = synthesize({"sample_rate": 48000, "normalize_peak_db": None, "layers": [layer]})
+    level = np.abs(np.fft.rfft(x[:, 0].astype(np.float64))) / (sr / 2)
+    k = np.arange(1, 600)  # harmonic 600 would be at 24 kHz, half the sample rate
+    expected = scale / k**power * ((k % 2 == 1) | (wave == "saw"))
+    np.testing.assert_allclose(level[40 * k], expected, atol=1e-7)
+    between = np.delete(level, 40 * k)
+    assert between.max() < 1e-7  # nothing anywhere else, so nothing folded back
+
+
 def test_synth_note_names_and_pan():
     x, sr = synthesize({"layers": [{"wave": "sine", "freq": "A4", "duration": 0.5, "pan": -1}]})
     assert x.shape[1] == 2
