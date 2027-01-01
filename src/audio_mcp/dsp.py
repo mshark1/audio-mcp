@@ -58,15 +58,16 @@ def frame_rms(x, frame: int, hop: int) -> np.ndarray:
     return out
 
 
-def stft_chunks(x, n_fft: int = 2048, hop: int = 512, chunk: int = 1024):
-    """Yield (first_frame_index, magnitudes[frames, bins]) so long files never need a full STFT in memory."""
+def stft_chunks(x, size: int = 2048, hop: int = 512, chunk: int = 1024, n_fft: int | None = None):
+    """Yield (first_frame_index, magnitudes[frames, bins]) so long files never need a full STFT in memory.
+    `n_fft` above `size` zero-pads each frame for finer bins."""
     x = np.asarray(x, dtype=np.float32)
-    if len(x) < n_fft:
-        x = np.pad(x, (0, n_fft - len(x)))
-    window = np.hanning(n_fft).astype(np.float32)
-    frames = sliding_window_view(x, n_fft)[::hop]
+    if len(x) < size:
+        x = np.pad(x, (0, size - len(x)))
+    window = np.hanning(size).astype(np.float32)
+    frames = sliding_window_view(x, size)[::hop]
     for i in range(0, len(frames), chunk):
-        yield i, np.abs(np.fft.rfft(frames[i : i + chunk] * window, axis=1))
+        yield i, np.abs(np.fft.rfft(frames[i : i + chunk] * window, n=n_fft, axis=1))
 
 
 def resample(x, sr_from: int, sr_to: int, axis: int = 0) -> np.ndarray:

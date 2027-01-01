@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   loudness is undefined, `summary` also says how much louder B's loudest moment is. (#21)
 
 ### Changed
+- `audio_view`: the log-scale spectrogram (the default) now uses long windows for low pitches and short ones for high
+  sounds, instead of one 2048-sample window for everything. Notes of low chords show as separate lines, and clicks are
+  sharper. Every C, E and A is labelled with its name and frequency, the picture is taller, and it now reaches both
+  ends of the clip. Long files take longer to draw. `freq_scale="linear"` keeps its single window.
 - `audio_compare`: when the null test's verdict is "different audio", `offset_ms`, `polarity_inverted`, `residual_db`
   and `residual_after_gain_match_db` are now null, because unrelated sounds have none. `note`
   says how far the search went. (#24)
