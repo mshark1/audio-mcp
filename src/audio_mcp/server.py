@@ -226,11 +226,12 @@ def audio_process(
     highpass/lowpass(hz, order=4) eq(hz, db, q=1) low_shelf/high_shelf(hz, db) remove_dc to_mono to_stereo
     shorten_pauses(max_s=0.5, keep=0, threshold_db=auto) [long pauses inside speech] speed(factor | semitones) [tape-style: length and pitch together]
     resample(rate) reverse polarity(channel=None) loop_crossfade(seconds=0.05) mix(path, at=0, gain_db=0) append(path, gap=0).
-    subtype: e.g. PCM_16, PCM_24, FLOAT, PCM_U8 (8-bit) for WAV. Returns before/after levels and any warnings."""
+    subtype: e.g. PCM_16, PCM_24, FLOAT, PCM_U8 (8-bit) for WAV. Loop points stored in a WAV are kept in WAV output and follow the edits.
+    Returns before/after levels and any warnings."""
     audio = audio_io.load(path)
-    x, sr, log = process_mod.apply_chain(audio, operations)
+    x, sr, log, loops = process_mod.apply_chain(audio, operations)
     target = output or audio_io.default_output(audio.path, "processed")
-    written, warnings = audio_io.save(x, sr, target, overwrite=overwrite, subtype=subtype)
+    written, warnings = audio_io.save(x, sr, target, overwrite=overwrite, subtype=subtype, loops=loops)
     return {
         "output": str(written),
         "operations": log,

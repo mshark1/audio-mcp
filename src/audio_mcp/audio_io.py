@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
@@ -20,7 +20,9 @@ import numpy as np
 import soundfile as sf
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import loops as loops_mod
 from .dsp import amp_db
+from .loops import LoopPoints
 
 AUDIO_EXTENSIONS = {".wav", ".flac", ".ogg", ".oga", ".opus", ".mp3", ".aif", ".aiff", ".aifc", ".w64", ".caf"}
 DEFAULT_SUBTYPES = {
@@ -71,6 +73,7 @@ class Audio:
     format: str = ""
     subtype: str = ""
     offset: float = 0.0  # start time of `samples` within the source file, seconds
+    loops: LoopPoints = field(default_factory=LoopPoints)  # only when the whole file was loaded
 
     @property
     def channels(self) -> int:
@@ -442,7 +445,9 @@ def load(path, start: float | None = None, end: float | None = None) -> Audio:
             f"The audio contains {int(bad.sum())} NaN or infinite sample values (first at {s + first / sr:.3f}s). "
             "The file is corrupt or was written by software that overflowed; re-export it from the source."
         )
-    return Audio(data, sr, p, src.format, src.subtype, s)
+    whole_wav = start is None and end is None and src.read_path == p and src.format in ("WAV", "WAVEX")
+    loops = loops_mod.read(p, len(data)) if whole_wav else LoopPoints()
+    return Audio(data, sr, p, src.format, src.subtype, s, loops)
 
 
 def default_output(source: Path, tag: str) -> Path:
@@ -491,14 +496,19 @@ def check_writable(path, overwrite: bool = False) -> Path:
 
 
 def save(
-    samples: np.ndarray, sr: int, path, overwrite: bool = False, subtype: str | None = None
+    samples: np.ndarray,
+    sr: int,
+    path,
+    overwrite: bool = False,
+    subtype: str | None = None,
+    loops: LoopPoints | None = None,
 ) -> tuple[Path, list[str]]:
     p = resolve_path(path)
     ext = p.suffix.lower()
     subtype = check_subtype(ext or p.name, subtype)
     if p.exists() and not overwrite:
         raise AudioError(f"{p} already exists. Choose another output path or pass overwrite=true.")
-    warnings = []
+    warnings = list(loops.warnings) if loops else []
     samples = np.asarray(samples, dtype=np.float32)
     peak = float(np.max(np.abs(samples))) if samples.size else 0.0
     if peak > 1.0 and subtype not in FLOAT_SUBTYPES:
@@ -510,6 +520,14 @@ def save(
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
         write_chunked(p, samples, sr, subtype)
+        if loops and loops.loops and ext == ".wav":
+            loops_mod.append(p, loops, sr)
     except Exception as e:
         raise AudioError(f"Could not write {p.name} as {subtype}: {e}") from None
+    if loops and loops.loops and ext != ".wav":
+        first = loops.loops[0]
+        warnings.append(
+            f"The source's loop points ({first.start / sr:.3f}-{first.end / sr:.3f}s) are only kept in WAV output. "
+            f"Write a .wav, or set the loop where {p.name} is used."
+        )
     return p, warnings

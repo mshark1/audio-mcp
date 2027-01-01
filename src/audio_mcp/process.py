@@ -18,6 +18,8 @@ OPS: dict[str, callable] = {}
 
 
 def op(fn):
+    """Register an edit: fn(x, sr, **params) -> (audio, sample rate, note). One that moves frames or changes the length
+    also returns move(start, end) -> (start, end), a loop's new position in frames; without it, loop points are dropped."""
     OPS[fn.__name__.lstrip("_")] = fn
     return fn
 
@@ -36,6 +38,14 @@ def describe_ops() -> dict:
 
 def _seconds(sr, s):
     return max(0, int(round(float(s) * sr)))
+
+
+def _shifted(by):
+    return lambda start, end: (start + by, end + by)
+
+
+def _scaled(old_len, new_len, ratio):
+    return lambda start, end: (round(start * ratio), new_len if end == old_len else min(new_len, round(end * ratio)))
 
 
 def _check_hz(sr, hz):
@@ -174,7 +184,8 @@ def _trim_silence(x, sr, threshold_db=-60.0, pad_ms=10.0):
     pad = _seconds(sr, pad_ms / 1000)
     a = max(0, active[0] * hop - pad)
     b = min(len(x), active[-1] * hop + 6 * hop + pad)
-    return x[a:b], sr, f"trim_silence removed {a / sr:.3f}s at start, {(len(x) - b) / sr:.3f}s at end"
+    note = f"trim_silence removed {a / sr:.3f}s at start, {(len(x) - b) / sr:.3f}s at end"
+    return x[a:b], sr, note, _shifted(-a)
 
 
 def _number(name, value):
@@ -207,6 +218,7 @@ def _shorten_pauses(x, sr, max_s=0.5, keep=0.0, threshold_db=None):
     fade = max(1, _seconds(sr, 0.01))
     ramp = np.linspace(0.0, 0.5 * np.pi, fade, dtype=np.float32)[:, None]
     pieces, pos, count, removed = [], 0, 0, 0
+    old, new = [0], [0]  # matching positions before and after
     for a, b in spans:
         cut = int((b - a - max_s * sr) * (1 - keep))
         if a == 0 or b == len(x) or cut < fade:
@@ -215,16 +227,21 @@ def _shorten_pauses(x, sr, max_s=0.5, keep=0.0, threshold_db=None):
         left = a + (b - a - cut - fade) // 2
         pieces += [x[pos:left], x[left : left + fade] * np.cos(ramp) + x[left + cut : left + cut + fade] * np.sin(ramp)]
         pos = left + cut + fade
+        old += [left, left + cut]
+        new += [left - removed] * 2
         count += 1
         removed += cut
     note = f"(quiet = below {used:.0f} dBFS)"
     if not count:
         return x, sr, f"shorten_pauses: nothing changed; no pause is longer than {max_s:g}s {note}"
     y = np.concatenate([*pieces, x[pos:]])
+    old.append(len(x))
+    new.append(len(y))
     return (
         y,
         sr,
         f"shorten_pauses: {count} shortened, {removed / sr:.2f}s removed {note}; later timestamps move earlier",
+        lambda start, end: tuple(round(float(v)) for v in np.interp([start, end], old, new)),
     )
 
 
@@ -265,13 +282,14 @@ def _crop(x, sr, start=0.0, end=None):
     b = len(x) if end is None else min(len(x), _seconds(sr, end))
     if b <= a:
         raise AudioError(f"crop range {start}..{end}s is empty (audio is {len(x) / sr:.3f}s).")
-    return x[a:b], sr, f"crop {a / sr:.3f}-{b / sr:.3f}s"
+    return x[a:b], sr, f"crop {a / sr:.3f}-{b / sr:.3f}s", _shifted(-a)
 
 
 @op
 def _pad(x, sr, start=0.0, end=0.0):
     """Add silence before and/or after."""
-    return np.pad(x, ((_seconds(sr, start), _seconds(sr, end)), (0, 0))), sr, f"pad {start}s before, {end}s after"
+    a = _seconds(sr, start)
+    return np.pad(x, ((a, _seconds(sr, end)), (0, 0))), sr, f"pad {start}s before, {end}s after", _shifted(a)
 
 
 @op
@@ -376,7 +394,8 @@ def _resample(x, sr, rate):
     """Change the sample rate to `rate` Hz."""
     if not 1000 <= rate <= 384000:
         raise AudioError(f"rate must be between 1000 and 384000 Hz, got {rate}.")
-    return resample(x, sr, int(rate)), int(rate), f"resample {sr} -> {int(rate)} Hz"
+    y = resample(x, sr, int(rate))
+    return y, int(rate), f"resample {sr} -> {int(rate)} Hz", _scaled(len(x), len(y), int(rate) / sr)
 
 
 @op
@@ -397,13 +416,14 @@ def _speed(x, sr, factor=None, semitones=None):
         y,
         sr,
         f"speed x{factor:.4g} ({12 * math.log2(factor):+.2f} semitones, {len(x) / sr:.3f}s -> {len(y) / sr:.3f}s)",
+        _scaled(len(x), len(y), ratio.denominator / ratio.numerator),
     )
 
 
 @op
 def _reverse(x, sr):
     """Play backwards."""
-    return x[::-1].copy(), sr, "reverse"
+    return x[::-1].copy(), sr, "reverse", lambda start, end: (len(x) - end, len(x) - start)
 
 
 @op
@@ -414,7 +434,9 @@ def _loop_crossfade(x, sr, seconds=0.05):
         raise AudioError(f"loop_crossfade needs 0 < seconds < half the length ({len(x) / sr / 2:.3f}s).")
     t = np.linspace(0.0, 1.0, n)[:, None]
     blend = x[-n:] * np.cos(0.5 * np.pi * t) + x[:n] * np.sin(0.5 * np.pi * t)
-    return np.concatenate([blend, x[n:-n]]), sr, f"loop_crossfade {n / sr:.3f}s"
+    y = np.concatenate([blend, x[n:-n]])
+    # The result loops as a whole, so loop points already in the file now mean all of it.
+    return y, sr, f"loop_crossfade {n / sr:.3f}s", lambda start, end: (0, len(y))
 
 
 def _load_other(path, sr, channels):
@@ -433,7 +455,7 @@ def _mix(x, sr, path, at=0.0, gain_db=0.0):
     out = np.zeros((max(len(x), a + len(y)), x.shape[1]), dtype=np.float32)
     out[: len(x)] += x
     out[a : a + len(y)] += y
-    return out, sr, f"mix {path} at {at}s ({gain_db:+g} dB)"
+    return out, sr, f"mix {path} at {at}s ({gain_db:+g} dB)", _shifted(0)
 
 
 @op
@@ -441,14 +463,16 @@ def _append(x, sr, path, gap=0.0):
     """Append another file after `gap` seconds of silence."""
     y = _load_other(path, sr, x.shape[1])
     gap_n = np.zeros((_seconds(sr, gap), x.shape[1]), dtype=np.float32)
-    return np.concatenate([x, gap_n, y]), sr, f"append {path}"
+    return np.concatenate([x, gap_n, y]), sr, f"append {path}", _shifted(0)
 
 
 def apply_chain(audio: Audio, operations: list[dict]):
+    """(audio, sample rate, one note per operation, loop points) after running the operations in order."""
     if not isinstance(operations, list) or not operations:
         raise AudioError('operations must be a non-empty list, e.g. [{"op": "normalize_peak", "db": -1}].')
     x = audio.samples.astype(np.float32, copy=False)
     sr = audio.sr
+    loops = audio.loops
     log = []
     for i, spec in enumerate(operations, 1):
         if not isinstance(spec, dict) or "op" not in spec:
@@ -461,9 +485,11 @@ def apply_chain(audio: Audio, operations: list[dict]):
             inspect.signature(OPS[name]).bind(x, sr, **params)
         except TypeError as e:
             raise AudioError(f"Bad parameters for '{name}' ({e}). Signature: {name}{describe_ops()[name]}") from None
-        x, sr, note = OPS[name](x, sr, **params)
+        before = len(x)
+        x, sr, note, *move = OPS[name](x, sr, **params)
         x = np.asarray(x, dtype=np.float32)
         if len(x) == 0:
             raise AudioError(f"Operation #{i} ('{name}') left no audio.")
+        loops = loops.moved(move[0] if move else None, before, len(x), sr, name)
         log.append(note)
-    return x, sr, log
+    return x, sr, log, loops

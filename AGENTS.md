@@ -13,6 +13,7 @@ src/audio_mcp/
   audio_io.py    load/save, path resolution + AUDIO_MCP_ALLOWED_DIRS sandbox, AudioError (a ToolError).
                  Formats libsndfile can't read go through FFmpeg (if installed) into a cached temp WAV;
                  read files via open_source(), never sf.* on the user's path directly.
+  loops.py       loop points stored in WAV files (smpl chunk): read, moved with edits, written back.
   dsp.py         shared helpers: dB conversions, chunked STFT/frame RMS/resample, true peak, note names.
   loudness.py    streaming ITU-R BS.1770 integrated loudness (validated against pyloudnorm in tests).
   analysis.py    audio_analyze: levels, spectrum, silence, stereo, rhythm, edges, and find_issues(); timeline.
@@ -21,6 +22,7 @@ src/audio_mcp/
   echoes.py      which of those events are probably echoes of earlier ones.
   compare.py     A/B metrics and the null test.
   process.py     edit operations: one function per op, registered with @op; signature = parameters.
+                 An op that moves frames or changes the length also returns how loop points move (see `op`).
   dynamics.py    limiter and compressor (control-rate gain, applied in chunks).
   restore.py     denoise (spectral gate with speech-safe two-level gain).
   synth.py       declarative synthesizer.
