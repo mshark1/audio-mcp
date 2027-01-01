@@ -176,7 +176,8 @@ correctness rather than just "no crash":
 
 ## Design principles
 
-- **Never destructive by default.** Edits write `<name>_processed.wav`; overwriting needs `overwrite=true`, and
+- **Never destructive by default.** `audio_process` writes `<name>_processed.<ext>` next to the input by default,
+  keeping the input extension when writable and using `.wav` otherwise. Overwriting needs `overwrite=true`, and
   batch output can't target the input folder.
 - **Errors say what to do next.** An unknown op lists every op with its parameters; an undecodable file names the
   supported formats and how to install FFmpeg for the others. Unexpected errors are reported as bugs instead of being
