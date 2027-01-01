@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sound in its mono mix, one line says so instead. (#22)
 
 ### Fixed
+- `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized bell with echo at 44.1 kHz. (#30)
 - `audio_compare` listed bands in `summary` that had only changed because of silence, or that were far too faint to
   matter. It now lists a band when its balance with the rest changed and it is within 40 dB of the total in either
   file. `band_level_change_db` is unchanged. (#22)

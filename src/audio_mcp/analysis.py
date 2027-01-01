@@ -37,7 +37,9 @@ BANDS = (
 )
 SILENCE_DB = -60.0
 PHASE_PROBLEM_CORRELATION = -0.3  # below this, mono playback loses substantial level
-FEW_PARTIALS = 15  # at most this many spectral peaks per frame is a synthetic tone or chord, not a recording
+# Heuristic based on the median peak count, not proof of a synthetic source. A clean bell with echo at 44.1 kHz
+# reaches 16, and 16.5 with PCM_16 dither (#30).
+FEW_PARTIALS = 17
 NOISE_PEAKS = 40  # noise fills every frame with hundreds of small peaks; tones and their overtones stay below this
 # Small-speaker estimate: what is left of a sound above a fixed high-pass. 500 Hz and 4th order are our own round
 # numbers, not a measured device. We found no published measurement giving one typical cutoff and slope, and devices

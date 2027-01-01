@@ -69,17 +69,17 @@ def test_clean_synthesized_sounds_have_no_false_reports(tmp_path):
             assert phrase not in text, (name, text)
 
 
-def bell_with_echo():
+def bell_with_echo(sr=SR):
     """Eight strikes of four decaying partials (620 to 3348 Hz) with a filtered feedback echo, from issue #23."""
-    n = SR * 5
+    n = sr * 5
     x = np.zeros(n)
     for at in (0, 0.2, 0.4, 0.6, 1.5, 1.7, 1.9, 2.1):
         for hz, level, d in ((620, 0.16, 0.9), (1240, 0.08, 0.6), (1711, 0.064, 0.4), (3348, 0.019, 0.15)):
-            t = np.arange(int(SR * d)) / SR
-            i = int(at * SR)
+            t = np.arange(int(sr * d)) / sr
+            i = int(at * sr)
             x[i : i + len(t)] += level * np.minimum(t / 0.002, (1e-4 / level) ** (t / d)) * np.sin(2 * np.pi * hz * t)
-    b, a = signal.butter(2, 2600 / (SR / 2))
-    wet, out, delay = x, x.copy(), int(0.19 * SR)
+    b, a = signal.butter(2, 2600 / (sr / 2))
+    wet, out, delay = x, x.copy(), int(0.19 * sr)
     for _ in range(13):
         wet = np.concatenate([np.zeros(delay), signal.lfilter(b, a, wet)])[:n]
         out += 0.45 * wet
@@ -87,14 +87,23 @@ def bell_with_echo():
     return out
 
 
+@pytest.mark.parametrize("sr", [44100, 48000, 88200, 96000])
+def test_clean_bell_with_echo_at_different_rates(tmp_path, sr):
+    x = 0.5 * bell_with_echo(sr)
+    rep = server.audio_analyze(write(tmp_path / "bell.wav", x, sr=sr))
+    assert "low-bitrate" not in messages(rep)
+    assert 3000 < rep["spectrum"]["content_upper_limit_hz"] < 4500
+
+
+@pytest.mark.parametrize("sr", [44100, 48000])
 @pytest.mark.parametrize("gain", [0.5, 0.7, 1.0])
 @pytest.mark.parametrize("subtype", ["FLOAT", "PCM_24", "PCM_16", "PCM_16 dithered", "PCM_U8"])
-def test_rounding_noise_does_not_make_a_bell_look_low_bitrate(tmp_path, subtype, gain):
-    x = gain * bell_with_echo()
+def test_rounding_noise_does_not_make_a_bell_look_low_bitrate(tmp_path, subtype, gain, sr):
+    x = gain * bell_with_echo(sr)
     if "dithered" in subtype:
         rng = np.random.default_rng(1)
         x = x + (rng.random(len(x)) - rng.random(len(x))) / 32768
-    rep = analyze(tmp_path, x, subtype.split()[0])
+    rep = server.audio_analyze(write(tmp_path / "bell.wav", x, subtype.split()[0], sr), pitch=False, rhythm=False)
     assert "low-bitrate" not in messages(rep)
     if subtype != "PCM_U8":  # 8-bit noise fills the spectrum up to 24 kHz, so there the check never applies
         assert 3000 < rep["spectrum"]["content_upper_limit_hz"] < 4000
