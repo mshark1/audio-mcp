@@ -39,6 +39,7 @@ import numpy as np
 from .analysis import analyze, edge_stats
 from .audio_io import Audio, AudioError, load, open_source, resolve_path
 from .dsp import r
+from .loops import read_chunk
 
 AUDIO_EXT = (".wav", ".ogg", ".mp3")  # what Godot 4 imports as AudioStream
 TEXT_EXT = (".tscn", ".tres", ".gd", ".cs")
@@ -247,26 +248,11 @@ def parse_import(text: str) -> dict[str, dict]:
 def wav_smpl_loop(p: Path) -> tuple[str, int, int] | None:
     """Loop (kind, start, end) from a WAV's RIFF 'smpl' chunk, read the way Godot's importer does; None if none."""
     kinds = {0: "forward", 1: "ping-pong", 2: "backward"}
-    try:
-        with open(p, "rb") as f:
-            head = f.read(12)
-            if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
-                return None
-            for _ in range(10000):
-                ch = f.read(8)
-                if len(ch) < 8:
-                    return None
-                size = struct.unpack("<I", ch[4:])[0]
-                if ch[:4] == b"smpl":
-                    data = f.read(min(size, 60))
-                    if len(data) < 52 or struct.unpack("<I", data[28:32])[0] == 0:
-                        return None
-                    kind, start, end = struct.unpack("<III", data[40:52])
-                    return (kinds[kind], start, end) if kind in kinds else None
-                f.seek(size + (size & 1), 1)
-    except OSError:
+    data = read_chunk(p, b"smpl", 60)
+    if data is None or len(data) < 52 or struct.unpack("<I", data[28:32])[0] == 0:
         return None
-    return None
+    kind, start, end = struct.unpack("<III", data[40:52])
+    return (kinds[kind], start, end) if kind in kinds else None
 
 
 def import_settings(p: Path) -> dict | None:

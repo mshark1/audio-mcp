@@ -895,7 +895,7 @@ def plan_fix(audio: Audio, spec: dict, m: dict, checks: list[dict]) -> dict:
     result = None
     for _attempt in range(3):
         try:
-            y, sr, _log = process.apply_chain(audio, ops)
+            y, sr, _log, _loops = process.apply_chain(audio, ops)
         except AudioError as e:
             fix["verified"] = False
             fix["verification"] = f"The planned operations failed in simulation: {e}"

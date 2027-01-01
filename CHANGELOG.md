@@ -44,6 +44,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   audio files outside the allowed folders.
 
 ### Fixed
+- `audio_process` and `audio_batch_process` no longer erase the loop points stored in a WAV (the `smpl` chunk), which made
+  music set to Godot's default "Detect From WAV" stop looping after any edit. They are kept in WAV output and follow
+  edits that move the audio, such as `crop`, `pad` and `resample`. `warnings` says when an edit cut into a loop or the output
+  format can't keep it. Loop points in RF64 and big-endian (RIFX) WAVs and in AIFF files are still not kept.
 - `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized bell with echo at 44.1 kHz. (#30)
 - `audio_analyze` no longer reports stereo audio as silent when its channels cancel each other out, or when a quiet sound
   is in only one channel. (#20, by @lord7a7)
