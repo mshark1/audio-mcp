@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PureWindowsPath
 
 import numpy as np
 
 from .analysis import SMALL_SPEAKER_NOTE, analyze, quick_levels
-from .audio_io import DEFAULT_SUBTYPES, AudioError, check_subtype, load, readable_extensions, resolve_path, save
+from .audio_io import (
+    DEFAULT_SUBTYPES,
+    AudioError,
+    allowed_dirs,
+    check_subtype,
+    load,
+    readable_extensions,
+    resolve_path,
+    save,
+)
 from .dsp import r
 from .process import apply_chain
 
@@ -20,6 +29,27 @@ MOMENTARY_RANGE_LIMIT_DB = 5.0
 # Against a reference file, a difference up to this is reported as level.
 REFERENCE_LEVEL_LU = 0.5
 SKIP_IF_MEANT = "skip this if the files are meant to differ"
+
+
+def glob_inside(d: Path, pattern: str) -> list[Path]:
+    """Files under d matching a glob. The pattern can't climb out of d, and in the AUDIO_MCP_ALLOWED_DIRS sandbox,
+    folders reached through links that lead out of it are left out, so not even file names leak."""
+    # PureWindowsPath splits on both slashes, so "..\\x" is caught on every platform.
+    if PurePath(pattern).anchor or ".." in PureWindowsPath(pattern).parts:
+        raise AudioError(
+            f"pattern {pattern!r} must stay inside the folder: no '..' or absolute paths. "
+            'Pass the other folder as `target`, and use a pattern like "*.wav" or "sfx/*".'
+        )
+    try:
+        paths = sorted(p for p in d.rglob(pattern) if p.is_file())
+    except (ValueError, NotImplementedError) as e:
+        raise AudioError(f'Bad pattern {pattern!r}: {e}. Use a glob like "*.wav" or "footstep*".') from None
+    roots = allowed_dirs()
+    if roots:
+        parents = {p.parent: p.parent.resolve() for p in paths}
+        ok = {k for k, v in parents.items() if any(v == root or root in v.parents for root in roots)}
+        paths = [p for p in paths if p.parent in ok]
+    return paths
 
 
 def collect(target: str | list[str], pattern: str = "*") -> list[Path]:
@@ -34,7 +64,7 @@ def collect(target: str | list[str], pattern: str = "*") -> list[Path]:
         if not d.is_dir():
             raise AudioError(f"Not a directory: {d}. Pass a folder or a list of file paths.")
         exts = readable_extensions()
-        paths = sorted(p for p in d.rglob(pattern) if p.is_file() and p.suffix.lower() in exts)
+        paths = [p for p in glob_inside(d, pattern) if p.suffix.lower() in exts]
     if not paths:
         raise AudioError(f"No audio files found ({', '.join(sorted(readable_extensions()))}).")
     if len(paths) > MAX_FILES:
