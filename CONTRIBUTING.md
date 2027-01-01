@@ -43,7 +43,9 @@ Include in your PR description:
 - **What changed and why**, with real tool output before and after where it helps.
 - **How it's verified**: which test pins the behaviour to ground truth.
 - **Any change to tool output.** Tool names, parameters and output keys are an API that agents rely on, so call out
-  renames or removals explicitly and add them to [CHANGELOG.md](CHANGELOG.md).
+  renames or removals explicitly and add them to [CHANGELOG.md](CHANGELOG.md). `tests/test_api.py` fails when they
+  change; if you meant to, run `python tests/test_api.py --update` and commit the new snapshot.
+- **A [CHANGELOG.md](CHANGELOG.md) line** under `[Unreleased]` for anything that changes what a tool does or reports.
 
 ## Good first contributions
 

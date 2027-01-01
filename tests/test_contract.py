@@ -1,6 +1,7 @@
 """Contract: every tool, on any input, either succeeds or raises AudioError with a message. Never anything else."""
 
 import itertools
+import os
 
 import numpy as np
 import pytest
@@ -195,6 +196,63 @@ def test_allowed_dirs_sandbox(tmp_path, monkeypatch):
         with pytest.raises(AudioError, match="not allowed"):
             call()
     assert not (outside / "y.wav").exists() and not (outside / "v.png").exists()
+
+
+@pytest.mark.parametrize("pattern", ["../outside/*", "..", "a/../../outside/*", "..\\outside\\*", "/*", "C:/*"])
+def test_batch_pattern_cannot_leave_the_folder(tmp_path, pattern):
+    if pattern == "C:/*" and os.name != "nt":
+        pytest.skip("a drive letter is only special on Windows")
+    inside, outside = tmp_path / "inside", tmp_path / "outside"
+    for d in (inside, outside):
+        d.mkdir()
+        sf.write(str(d / f"{d.name}.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    out = tmp_path / "results" / "nested"
+    for call in (
+        lambda: server.audio_batch_survey(str(inside), pattern=pattern),
+        lambda: server.audio_batch_process(str(inside), [{"op": "gain", "db": -1}], str(out), pattern=pattern),
+    ):
+        with pytest.raises(AudioError, match="must stay inside") as e:
+            call()
+        assert "outside.wav" not in str(e.value)
+    assert not out.parent.exists()
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "***", "a**", "[", "\0"])
+def test_odd_batch_patterns_fail_cleanly(tmp_path, pattern):
+    sf.write(str(tmp_path / "x.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    check(lambda: server.audio_batch_survey(str(tmp_path), pattern=pattern))
+
+
+def test_sandboxed_batch_does_not_name_files_behind_links(tmp_path, monkeypatch):
+    inside, outside = tmp_path / "inside", tmp_path / "outside"
+    for d in (inside, outside):
+        d.mkdir()
+        sf.write(str(d / f"{d.name}.wav"), signal_for("sine", SR, 1).astype(np.float32), SR)
+    try:
+        (inside / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't create symlinks")
+    monkeypatch.setenv("AUDIO_MCP_ALLOWED_DIRS", str(inside))
+    assert "outside.wav" not in str(server.audio_batch_survey(str(inside)))
+    with pytest.raises(AudioError, match="No audio files") as e:
+        server.audio_batch_survey(str(inside), pattern="link/*")
+    assert "outside.wav" not in str(e.value)
+
+
+def test_view_does_not_overwrite_unless_asked(tmp_path):
+    src = tmp_path / "x.wav"
+    sf.write(str(src), signal_for("sine", SR, 1).astype(np.float32), SR)
+    target = tmp_path / "notes.txt"
+    target.write_text("precious")
+    with pytest.raises(AudioError, match="already exists.*overwrite=true"):
+        server.audio_view(str(src), save_to=str(target))
+    assert target.read_text() == "precious"
+    server.audio_view(str(src), save_to=str(target), overwrite=True)
+    assert target.read_bytes()[:4] == b"\x89PNG"
+    for bad in (tmp_path, target / "under_a_file.png"):  # a folder, and a path below a file
+        with pytest.raises(AudioError) as e:
+            server.audio_view(str(src), save_to=str(bad), overwrite=True)
+        assert "Internal error" not in str(e.value)
 
 
 @pytest.mark.parametrize(

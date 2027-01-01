@@ -31,6 +31,7 @@ src/audio_mcp/
 tests/
   test_audio_mcp.py  behaviour against ground truth
   test_contract.py   every tool x odd inputs: succeed or AudioError, never an internal error
+  test_api.py        tool names, parameters and output keys vs. api_snapshot.json
   test_loudness.py   loudness meter vs. reference; chunked helpers vs. direct computation
   test_split.py      audio_split, shorten_pauses and speed against constructed gaps and tones
   test_ffmpeg_input.py  FFmpeg decoding via a fake ffmpeg script (runs anywhere) + real round trips (CI, Linux)
@@ -50,7 +51,8 @@ scripts/
    0.7 GB as float32. Use `dsp.CHUNK`-sized loops, `stft_chunks`, `frame_rms`, `resample` (all chunked). If you
    add a whole-signal computation, profile it on a 20-minute file (see "Verifying" below).
 5. **Output is JSON-friendly and compact.** Round with `dsp.r()` (non-finite becomes `None`), cap lists, keep keys
-   stable. Tool names, parameters and output keys are a public API.
+   stable. Tool names, parameters and output keys are a public API. `tests/test_api.py` compares them with a
+   snapshot; after an intended change, run `python tests/test_api.py --update` and add a `CHANGELOG.md` entry.
 6. **No confident wrong answers.** Add confidence or flags where a result can be unreliable.
 7. **MCP SDK 2.x** (`mcp.server.mcpserver.MCPServer`). Only `ToolError` messages reach clients, which is why
    `AudioError` subclasses it.

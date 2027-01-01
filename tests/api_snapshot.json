@@ -1,0 +1,679 @@
+{
+ "tools": {
+  "audio_analyze": {
+   "parameters": [
+    "path: str",
+    "start: float | None = None",
+    "end: float | None = None",
+    "pitch: bool = True",
+    "rhythm: bool = True"
+   ],
+   "output_keys": [
+    "channels",
+    "duration_s",
+    "edges",
+    "edges.end_amplitude",
+    "edges.loop_seam",
+    "edges.loop_seam.level_jump_db",
+    "edges.loop_seam.likely_click",
+    "edges.loop_seam.sample_jump",
+    "edges.loop_seam.typical_step",
+    "edges.start_amplitude",
+    "file",
+    "format",
+    "issues",
+    "issues[].message",
+    "issues[].severity",
+    "levels",
+    "levels.clip_events",
+    "levels.clipped_samples",
+    "levels.crest_factor_db",
+    "levels.dc_offset",
+    "levels.first_clips_s",
+    "levels.flat_top_samples",
+    "levels.lufs_integrated",
+    "levels.lufs_momentary_max",
+    "levels.peak_dbfs",
+    "levels.rms_dbfs",
+    "levels.true_peak_dbtp",
+    "loudness_shape",
+    "loudness_shape.note",
+    "loudness_shape.range_db",
+    "loudness_shape.segment_s",
+    "loudness_shape.sparkline",
+    "pitch",
+    "pitch.comment",
+    "pitch.glide_semitones",
+    "pitch.mean_confidence",
+    "pitch.median",
+    "pitch.median.cents",
+    "pitch.median.hz",
+    "pitch.median.note",
+    "pitch.range",
+    "pitch.range[].cents",
+    "pitch.range[].hz",
+    "pitch.range[].note",
+    "pitch.range_semitones",
+    "pitch.spread_cents",
+    "pitch.voiced_fraction",
+    "rhythm",
+    "rhythm.first_onsets_s",
+    "rhythm.onset_count",
+    "rhythm.onsets_per_s",
+    "rhythm.tempo_bpm",
+    "rhythm.tempo_confidence",
+    "rhythm.tempo_note",
+    "rhythm.timing",
+    "sample_rate",
+    "silence",
+    "silence.all_silent",
+    "silence.gap_count",
+    "silence.gaps_s",
+    "silence.leading_s",
+    "silence.loud_level_dbfs",
+    "silence.noise_floor_dbfs",
+    "silence.silent_fraction",
+    "silence.threshold_dbfs",
+    "silence.trailing_s",
+    "small_speaker",
+    "small_speaker.loss_db",
+    "small_speaker.lufs_momentary_max",
+    "small_speaker.note",
+    "spectrum",
+    "spectrum.band_energy_percent",
+    "spectrum.band_energy_percent.bass",
+    "spectrum.band_energy_percent.brilliance",
+    "spectrum.band_energy_percent.high_mid",
+    "spectrum.band_energy_percent.low_mid",
+    "spectrum.band_energy_percent.mid",
+    "spectrum.band_energy_percent.presence",
+    "spectrum.band_energy_percent.sub",
+    "spectrum.below_20hz_percent",
+    "spectrum.brightness",
+    "spectrum.centroid_hz",
+    "spectrum.character",
+    "spectrum.comment",
+    "spectrum.content_upper_limit_hz",
+    "spectrum.flatness",
+    "spectrum.rolloff_85_hz",
+    "spectrum.spectral_peaks",
+    "spectrum.spectral_peaks[].cents",
+    "spectrum.spectral_peaks[].hz",
+    "spectrum.spectral_peaks[].level_db",
+    "spectrum.spectral_peaks[].note",
+    "stereo",
+    "stereo.balance_db",
+    "stereo.correlation",
+    "stereo.mono_sum_change_db",
+    "stereo.side_to_mid_db",
+    "stereo.width"
+   ]
+  },
+  "audio_batch_process": {
+   "parameters": [
+    "target: str | list[str]",
+    "operations: list[dict]",
+    "output_dir: str",
+    "pattern: str = '*'",
+    "overwrite: bool = False",
+    "subtype: str | None = None"
+   ],
+   "output_keys": [
+    "errors",
+    "failed",
+    "output_dir",
+    "processed",
+    "results",
+    "results[].file",
+    "results[].lufs",
+    "results[].notes",
+    "results[].output",
+    "results[].peak_dbfs",
+    "results[].warnings"
+   ]
+  },
+  "audio_batch_survey": {
+   "parameters": [
+    "target: str | list[str]",
+    "pattern: str = '*'",
+    "reference: str | None = None"
+   ],
+   "output_keys": [
+    "file_count",
+    "files",
+    "files[].centroid_hz",
+    "files[].channels",
+    "files[].duration_s",
+    "files[].file",
+    "files[].format",
+    "files[].issues",
+    "files[].leading_silence_s",
+    "files[].lufs",
+    "files[].lufs_momentary_max",
+    "files[].name",
+    "files[].rms_dbfs",
+    "files[].sample_rate",
+    "files[].small_speaker",
+    "files[].small_speaker.loss_db",
+    "files[].small_speaker.lufs_momentary_max",
+    "files[].trailing_silence_s",
+    "files[].true_peak_dbtp",
+    "files[].vs_reference",
+    "files[].vs_reference.lufs",
+    "files[].vs_reference.lufs_momentary_max",
+    "findings",
+    "small_speaker_note",
+    "stats",
+    "stats.median_lufs",
+    "stats.range_lufs_momentary_max",
+    "stats.sample_rates",
+    "stats.spread_lufs_p10_p90",
+    "stats.total_duration_s",
+    "suggested_fixes",
+    "suggested_fixes[].audio_batch_process_operations",
+    "suggested_fixes[].why"
+   ]
+  },
+  "audio_check_delivery": {
+   "parameters": [
+    "path: str",
+    "spec: str",
+    "start: float | None = None",
+    "end: float | None = None"
+   ],
+   "output_keys": [
+    "channels",
+    "checks",
+    "checks[].check",
+    "checks[].measured",
+    "checks[].note",
+    "checks[].required",
+    "checks[].status",
+    "duration_s",
+    "file",
+    "fix",
+    "fix.cannot_fix",
+    "fix.expected_verdict",
+    "fix.how",
+    "fix.operations",
+    "fix.steps",
+    "fix.verification",
+    "fix.verified",
+    "format",
+    "sample_rate",
+    "spec",
+    "spec.name",
+    "spec.notes",
+    "spec.sources",
+    "spec.sources[].accessed",
+    "spec.sources[].url",
+    "spec.sources[].what",
+    "spec.status",
+    "spec.title",
+    "specs",
+    "specs.acx_audiobook",
+    "specs.apple_podcasts",
+    "specs.atsc_a85",
+    "specs.ebu_r128",
+    "specs.game_sfx",
+    "specs.spotify",
+    "specs.youtube",
+    "verdict"
+   ]
+  },
+  "audio_check_game_project": {
+   "parameters": [
+    "project_dir: str",
+    "categories: dict[str, str] | None = None",
+    "max_files: int = 150",
+    "max_seconds: float = 90.0"
+   ],
+   "output_keys": [
+    "categories",
+    "categories.music",
+    "categories.music.analyzed",
+    "categories.music.files",
+    "categories.music.looping",
+    "categories.music.measure",
+    "categories.music.median",
+    "categories.music.median_lufs_momentary_max",
+    "categories.music.range",
+    "categories.music.sample_rates",
+    "categories.music.spread_p10_p90_db",
+    "categories.music.vs_sfx_lu",
+    "categories.sfx",
+    "categories.sfx.analyzed",
+    "categories.sfx.files",
+    "categories.sfx.looping",
+    "categories.sfx.measure",
+    "categories.sfx.median",
+    "categories.sfx.median_lufs_momentary_max",
+    "categories.sfx.range",
+    "categories.sfx.sample_rates",
+    "categories.sfx.spread_p10_p90_db",
+    "godot_config_version",
+    "guideline",
+    "inventory",
+    "issues",
+    "issues[].category",
+    "issues[].file",
+    "issues[].fix",
+    "issues[].fix.editor",
+    "issues[].problem",
+    "issues[].severity",
+    "notes",
+    "project",
+    "references",
+    "references.broken",
+    "references.dynamic_patterns",
+    "references.unreferenced",
+    "summary"
+   ]
+  },
+  "audio_compare": {
+   "parameters": [
+    "path_a: str",
+    "path_b: str"
+   ],
+   "output_keys": [
+    "a",
+    "b",
+    "band_level_change_db",
+    "band_level_change_db.bass",
+    "band_level_change_db.brilliance",
+    "band_level_change_db.high_mid",
+    "band_level_change_db.low_mid",
+    "band_level_change_db.mid",
+    "band_level_change_db.presence",
+    "band_level_change_db.sub",
+    "issues_only_in_a",
+    "issues_only_in_b",
+    "metrics",
+    "metrics.duration_s",
+    "metrics.duration_s.a",
+    "metrics.duration_s.b",
+    "metrics.duration_s.change",
+    "metrics.levels.crest_factor_db",
+    "metrics.levels.crest_factor_db.a",
+    "metrics.levels.crest_factor_db.b",
+    "metrics.levels.crest_factor_db.change",
+    "metrics.levels.lufs_integrated",
+    "metrics.levels.lufs_integrated.a",
+    "metrics.levels.lufs_integrated.b",
+    "metrics.levels.lufs_integrated.change",
+    "metrics.levels.lufs_momentary_max",
+    "metrics.levels.lufs_momentary_max.a",
+    "metrics.levels.lufs_momentary_max.b",
+    "metrics.levels.lufs_momentary_max.change",
+    "metrics.levels.peak_dbfs",
+    "metrics.levels.peak_dbfs.a",
+    "metrics.levels.peak_dbfs.b",
+    "metrics.levels.peak_dbfs.change",
+    "metrics.levels.rms_dbfs",
+    "metrics.levels.rms_dbfs.a",
+    "metrics.levels.rms_dbfs.b",
+    "metrics.levels.rms_dbfs.change",
+    "metrics.levels.true_peak_dbtp",
+    "metrics.levels.true_peak_dbtp.a",
+    "metrics.levels.true_peak_dbtp.b",
+    "metrics.levels.true_peak_dbtp.change",
+    "metrics.rhythm.tempo_bpm",
+    "metrics.rhythm.tempo_bpm.a",
+    "metrics.rhythm.tempo_bpm.b",
+    "metrics.rhythm.tempo_bpm.change",
+    "metrics.silence.noise_floor_dbfs",
+    "metrics.silence.noise_floor_dbfs.a",
+    "metrics.silence.noise_floor_dbfs.b",
+    "metrics.silence.noise_floor_dbfs.change",
+    "metrics.spectrum.centroid_hz",
+    "metrics.spectrum.centroid_hz.a",
+    "metrics.spectrum.centroid_hz.b",
+    "metrics.spectrum.centroid_hz.change",
+    "metrics.spectrum.flatness",
+    "metrics.spectrum.flatness.a",
+    "metrics.spectrum.flatness.b",
+    "metrics.spectrum.flatness.change",
+    "metrics.spectrum.rolloff_85_hz",
+    "metrics.spectrum.rolloff_85_hz.a",
+    "metrics.spectrum.rolloff_85_hz.b",
+    "metrics.spectrum.rolloff_85_hz.change",
+    "null_test",
+    "null_test.note",
+    "null_test.offset_ms",
+    "null_test.polarity_inverted",
+    "null_test.residual_after_gain_match_db",
+    "null_test.residual_db",
+    "null_test.verdict",
+    "spectral_shape_similarity",
+    "summary"
+   ]
+  },
+  "audio_events": {
+   "parameters": [
+    "path: str",
+    "start: float | None = None",
+    "end: float | None = None",
+    "threshold_db: float | None = None",
+    "split_on_onsets: bool = True"
+   ],
+   "output_keys": [
+    "as_text",
+    "background_level_dbfs",
+    "event_count",
+    "events",
+    "events[].attack_ms",
+    "events[].brightness",
+    "events[].centroid_hz",
+    "events[].character",
+    "events[].decay_db",
+    "events[].dur_s",
+    "events[].echo_of",
+    "events[].end_s",
+    "events[].level_shape",
+    "events[].peak_dbfs",
+    "events[].pitch",
+    "events[].pitch.cents",
+    "events[].pitch.hz",
+    "events[].pitch.note",
+    "events[].rms_dbfs",
+    "events[].start_s",
+    "pitched_sequence",
+    "sounding_fraction",
+    "spacing",
+    "spacing.mean_s",
+    "spacing.pattern",
+    "threshold_dbfs",
+    "without_echoes",
+    "without_echoes.echo_delay_s",
+    "without_echoes.event_count"
+   ]
+  },
+  "audio_info": {
+   "parameters": [
+    "path: str"
+   ],
+   "output_keys": [
+    "channels",
+    "directory",
+    "duration_s",
+    "files",
+    "files[].channels",
+    "files[].duration_s",
+    "files[].path",
+    "files[].sample_rate",
+    "format",
+    "path",
+    "sample_rate",
+    "size_bytes",
+    "subtype",
+    "truncated"
+   ]
+  },
+  "audio_melody": {
+   "parameters": [
+    "path: str",
+    "start: float | None = None",
+    "end: float | None = None",
+    "fmin: float = 50.0",
+    "fmax: float = 2000.0"
+   ],
+   "output_keys": [
+    "as_text",
+    "note_count",
+    "notes",
+    "notes[].cents",
+    "notes[].confidence",
+    "notes[].dur_s",
+    "notes[].hz",
+    "notes[].midi",
+    "notes[].note",
+    "notes[].start_s",
+    "pitch",
+    "pitch.glide_semitones",
+    "pitch.mean_confidence",
+    "pitch.median",
+    "pitch.median.cents",
+    "pitch.median.hz",
+    "pitch.median.note",
+    "pitch.range",
+    "pitch.range[].cents",
+    "pitch.range[].hz",
+    "pitch.range[].note",
+    "pitch.range_semitones",
+    "pitch.spread_cents",
+    "pitch.voiced_fraction"
+   ]
+  },
+  "audio_process": {
+   "parameters": [
+    "path: str",
+    "operations: list[dict]",
+    "output: str | None = None",
+    "overwrite: bool = False",
+    "subtype: str | None = None"
+   ],
+   "output_keys": [
+    "after",
+    "after.channels",
+    "after.duration_s",
+    "after.lufs_integrated",
+    "after.lufs_momentary_max",
+    "after.peak_dbfs",
+    "after.sample_rate",
+    "before",
+    "before.channels",
+    "before.duration_s",
+    "before.lufs_integrated",
+    "before.lufs_momentary_max",
+    "before.peak_dbfs",
+    "before.sample_rate",
+    "operations",
+    "output",
+    "warnings"
+   ]
+  },
+  "audio_split": {
+   "parameters": [
+    "path: str",
+    "output_dir: str",
+    "segments: list[dict] | None = None",
+    "names: list[str] | None = None",
+    "min_gap_s: float = 0.5",
+    "threshold_db: float | None = None",
+    "pad_ms: float = 50.0",
+    "min_clip_s: float = 0.05",
+    "start: float | None = None",
+    "end: float | None = None",
+    "subtype: str | None = None",
+    "overwrite: bool = False",
+    "dry_run: bool = False"
+   ],
+   "output_keys": [
+    "clip_count",
+    "clips",
+    "clips[].cuts_into_sound",
+    "clips[].duration_s",
+    "clips[].end",
+    "clips[].file",
+    "clips[].peak_dbfs",
+    "clips[].start",
+    "output_dir",
+    "threshold_dbfs",
+    "warnings",
+    "written"
+   ]
+  },
+  "audio_synthesize": {
+   "parameters": [
+    "spec: dict",
+    "output: str",
+    "overwrite: bool = False"
+   ],
+   "output_keys": [
+    "channels",
+    "duration_s",
+    "lufs_integrated",
+    "lufs_momentary_max",
+    "output",
+    "peak_dbfs",
+    "sample_rate",
+    "warnings"
+   ]
+  },
+  "audio_timeline": {
+   "parameters": [
+    "path: str",
+    "segments: int = 24",
+    "start: float | None = None",
+    "end: float | None = None"
+   ],
+   "output_keys": [
+    "duration_s",
+    "file",
+    "loudest_segment_start_s",
+    "loudness_sparkline",
+    "quietest_segment_start_s",
+    "segment_s",
+    "segments",
+    "segments[].centroid_hz",
+    "segments[].end_s",
+    "segments[].peak_dbfs",
+    "segments[].rms_dbfs",
+    "segments[].start_s"
+   ]
+  },
+  "audio_transcribe": {
+   "parameters": [
+    "path: str",
+    "start: float | None = None",
+    "end: float | None = None",
+    "model: str = 'base'",
+    "language: str | None = None",
+    "word_timestamps: bool = True",
+    "initial_prompt: str | None = None"
+   ]
+  },
+  "audio_view": {
+   "parameters": [
+    "path: str",
+    "kind: str = 'both'",
+    "start: float | None = None",
+    "end: float | None = None",
+    "freq_scale: str = 'log'",
+    "max_freq: float | None = None",
+    "pitch_overlay: bool = False",
+    "save_to: str | None = None",
+    "overwrite: bool = False"
+   ]
+  }
+ },
+ "operations": {
+  "append": [
+   "path",
+   "gap = 0.0"
+  ],
+  "compress": [
+   "threshold_db = -18.0",
+   "ratio = 3.0",
+   "attack_ms = 10.0",
+   "release_ms = 120.0",
+   "knee_db = 6.0",
+   "makeup_db = 0.0"
+  ],
+  "crop": [
+   "start = 0.0",
+   "end = None"
+  ],
+  "denoise": [
+   "reduction_db = 12.0",
+   "sensitivity = 1.0",
+   "noise_start = None",
+   "noise_end = None"
+  ],
+  "eq": [
+   "hz",
+   "db",
+   "q = 1.0"
+  ],
+  "fade_in": [
+   "seconds = 0.01",
+   "curve = 'cosine'"
+  ],
+  "fade_out": [
+   "seconds = 0.01",
+   "curve = 'cosine'"
+  ],
+  "gain": [
+   "db"
+  ],
+  "high_shelf": [
+   "hz",
+   "db"
+  ],
+  "highpass": [
+   "hz",
+   "order = 4"
+  ],
+  "limit": [
+   "ceiling_db = -1.0",
+   "release_ms = 60.0",
+   "lookahead_ms = 5.0"
+  ],
+  "loop_crossfade": [
+   "seconds = 0.05"
+  ],
+  "low_shelf": [
+   "hz",
+   "db"
+  ],
+  "lowpass": [
+   "hz",
+   "order = 4"
+  ],
+  "mix": [
+   "path",
+   "at = 0.0",
+   "gain_db = 0.0"
+  ],
+  "normalize_lufs": [
+   "lufs = -16.0",
+   "ceiling_db = -1.0",
+   "limit = False",
+   "measure = 'integrated'"
+  ],
+  "normalize_peak": [
+   "db = -1.0",
+   "true_peak = False"
+  ],
+  "normalize_rms": [
+   "db = -20.0"
+  ],
+  "pad": [
+   "start = 0.0",
+   "end = 0.0"
+  ],
+  "polarity": [
+   "channel = None"
+  ],
+  "remove_dc": [],
+  "resample": [
+   "rate"
+  ],
+  "reverse": [],
+  "shorten_pauses": [
+   "max_s = 0.5",
+   "keep = 0.0",
+   "threshold_db = None"
+  ],
+  "speed": [
+   "factor = None",
+   "semitones = None"
+  ],
+  "to_mono": [],
+  "to_stereo": [],
+  "trim_silence": [
+   "threshold_db = -60.0",
+   "pad_ms = 10.0"
+  ]
+ }
+}

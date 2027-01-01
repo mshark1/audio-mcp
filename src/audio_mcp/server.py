@@ -92,7 +92,7 @@ def audio_timeline(path: str, segments: int = 24, start: float | None = None, en
     return analysis.timeline(path, segments, start, end)
 
 
-@tool(annotations=READ_ONLY)
+@tool(annotations=WRITES_FILE)  # only with save_to, but the hint covers every call the tool can make
 def audio_view(
     path: str,
     kind: str = "both",
@@ -102,17 +102,21 @@ def audio_view(
     max_freq: float | None = None,
     pitch_overlay: bool = False,
     save_to: str | None = None,
+    overwrite: bool = False,
 ) -> Image:
     """Render a picture of the sound. kind: 'both' (waveform above spectrogram), 'waveform' or 'spectrogram'.
     Spectrogram: time left to right, frequency bottom to top, brighter = louder. Horizontal lines are pitched
     tones/harmonics, vertical stripes are clicks/transients, diffuse haze is noise. Red dashed lines on the
     waveform mark 0 dBFS (clipping). Zoom with start/end; pitch_overlay draws the detected f0 in cyan.
-    save_to optionally also writes the PNG to disk."""
+    save_to optionally also writes the PNG to disk; an existing file is only replaced with overwrite=true."""
+    out = audio_io.check_writable(save_to, overwrite) if save_to else None
     png = render_mod.render(audio_io.load(path, start, end), kind, freq_scale, max_freq, pitch_overlay)
-    if save_to:
-        out = audio_io.resolve_path(save_to)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(png)
+    if out:
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(png)
+        except OSError as e:
+            raise AudioError(f"Could not write {out}: {e}") from None
     return Image(data=png, format="png")
 
 
