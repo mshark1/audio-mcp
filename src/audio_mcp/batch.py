@@ -341,8 +341,8 @@ def process_many(
     for p in paths:
         try:
             audio = load(p)
-            x, sr, log = apply_chain(audio, operations)
-            written, warnings = save(x, sr, dests[p], overwrite=overwrite, subtype=subtype)
+            x, sr, log, loops = apply_chain(audio, operations)
+            written, warnings = save(x, sr, dests[p], overwrite=overwrite, subtype=subtype, loops=loops)
             after = quick_levels(x, sr)
             results.append(
                 {
