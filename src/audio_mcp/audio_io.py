@@ -508,7 +508,7 @@ def save(
     subtype = check_subtype(ext or p.name, subtype)
     if p.exists() and not overwrite:
         raise AudioError(f"{p} already exists. Choose another output path or pass overwrite=true.")
-    warnings = list(loops.warnings) if loops else []
+    warnings = loops.warnings(sr) if loops else []
     samples = np.asarray(samples, dtype=np.float32)
     peak = float(np.max(np.abs(samples))) if samples.size else 0.0
     if peak > 1.0 and subtype not in FLOAT_SUBTYPES:

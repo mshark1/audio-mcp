@@ -19,7 +19,8 @@ OPS: dict[str, callable] = {}
 
 def op(fn):
     """Register an edit: fn(x, sr, **params) -> (audio, sample rate, note). One that moves frames or changes the length
-    also returns move(start, end) -> (start, end), a loop's new position in frames; without it, loop points are dropped."""
+    also returns move(start, end) -> (start, end), a loop's new position in frames. Without it, loop points are
+    dropped if the length changed and otherwise assumed to be still correct."""
     OPS[fn.__name__.lstrip("_")] = fn
     return fn
 
@@ -423,7 +424,8 @@ def _speed(x, sr, factor=None, semitones=None):
 @op
 def _reverse(x, sr):
     """Play backwards."""
-    return x[::-1].copy(), sr, "reverse", lambda start, end: (len(x) - end, len(x) - start)
+    n = len(x)  # not x itself: the lambda would keep the old audio in memory
+    return x[::-1].copy(), sr, "reverse", lambda start, end: (n - end, n - start)
 
 
 @op
@@ -436,7 +438,8 @@ def _loop_crossfade(x, sr, seconds=0.05):
     blend = x[-n:] * np.cos(0.5 * np.pi * t) + x[:n] * np.sin(0.5 * np.pi * t)
     y = np.concatenate([blend, x[n:-n]])
     # The result loops as a whole, so loop points already in the file now mean all of it.
-    return y, sr, f"loop_crossfade {n / sr:.3f}s", lambda start, end: (0, len(y))
+    total = len(y)
+    return y, sr, f"loop_crossfade {n / sr:.3f}s", lambda start, end: (0, total)
 
 
 def _load_other(path, sr, channels):
@@ -490,6 +493,6 @@ def apply_chain(audio: Audio, operations: list[dict]):
         x = np.asarray(x, dtype=np.float32)
         if len(x) == 0:
             raise AudioError(f"Operation #{i} ('{name}') left no audio.")
-        loops = loops.moved(move[0] if move else None, before, len(x), sr, name)
+        loops = loops.moved(move[0] if move else None, before, len(x), name)
         log.append(note)
     return x, sr, log, loops

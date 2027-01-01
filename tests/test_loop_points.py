@@ -109,6 +109,60 @@ def test_cutting_a_loop_away_says_so(tmp_path):
     assert "loop points were dropped" in rep["warnings"][0]
 
 
+@pytest.mark.parametrize(
+    "then, where",
+    [
+        ([{"op": "pad", "start": 1}], "1.500-2.000s"),
+        ([{"op": "crop", "start": 0.25, "end": 0.75}], "0.250-0.500s"),
+        ([{"op": "resample", "rate": 16000}], "0.500-1.000s"),
+    ],
+)
+def test_warning_gives_the_final_position_after_later_edits(tmp_path, then, where):
+    rep, _ = edit(tmp_path, [{"op": "crop", "end": 1}, *then])
+    assert len(rep["warnings"]) == 1 and where in rep["warnings"][0]
+
+
+def test_crossfading_a_cut_loop_settles_the_warning(tmp_path):
+    rep, found = edit(tmp_path, [{"op": "crop", "end": 1}, {"op": "loop_crossfade", "seconds": 0.05}])
+    assert found == [(0, 7600, 0, 0)] and rep["warnings"] == []
+
+
+def test_many_loops_give_one_warning_per_kind(tmp_path):
+    src = write(tmp_path / "in.wav", [(9000 + i, END + i, 0, 0) for i in range(60)])
+    assert len(edit(tmp_path, [{"op": "crop", "end": 0.5}], src=src)[0]["warnings"]) == 1
+    rep, found = edit(tmp_path, [{"op": "crop", "end": 1.25}], out="cut.wav", src=src)
+    assert len(found) == 60 and len(rep["warnings"]) == 1 and "59 more" in rep["warnings"][0]
+
+
+def test_more_loops_than_the_limit_says_so(tmp_path):
+    src = write(tmp_path / "in.wav", [(i, END + i, 0, 0) for i in range(100)])
+    rep, found = edit(tmp_path, [{"op": "gain", "db": 0}], src=src)
+    assert len(found) == loops.MAX_LOOPS and "first 64 of the file's 100" in rep["warnings"][0]
+
+
+def test_fine_tuning_is_kept_while_the_loop_length_is(tmp_path):
+    src = tmp_path / "in.wav"
+    write(src)
+    data = bytearray(src.read_bytes())
+    data[-8:-4] = struct.pack("<I", 0x80000000)
+    src.write_bytes(data)
+    for ops, fraction in (([{"op": "pad", "start": 1}], 0x80000000), ([{"op": "resample", "rate": 4000}], 0)):
+        rep = server.audio_process(str(src), ops, str(tmp_path / "out.wav"), overwrite=True)
+        assert struct.unpack("<I", Path(rep["output"]).read_bytes()[-8:-4])[0] == fraction
+
+
+@pytest.mark.parametrize("op", [n for n in process.OPS if n not in ("mix", "append")])
+def test_loop_moves_do_not_hold_the_audio_in_memory(op):
+    params = {"gain": {"db": 0}, "highpass": {"hz": 50}, "lowpass": {"hz": 900}, "eq": {"hz": 500, "db": 1}}
+    params |= {"low_shelf": {"hz": 500, "db": 1}, "high_shelf": {"hz": 500, "db": 1}, "resample": {"rate": 4000}}
+    params |= {"speed": {"factor": 2}}
+    x = 0.3 * np.sin(2 * np.pi * 200 * np.arange(N, dtype=np.float32) / SR)[:, None]
+    x[6000:12000] = 0
+    _, _, _, *move = process.OPS[op](x.astype(np.float32), SR, **params.get(op, {}))
+    held = [c.cell_contents for c in (move[0].__closure__ or ())] if move else []
+    assert not [v for v in held if isinstance(v, np.ndarray)]
+
+
 def test_trim_silence_moves_loop_points(tmp_path):
     x = 0.3 * np.sin(2 * np.pi * 200 * np.arange(N) / SR)
     x += 0.2 * np.linspace(-1, 1, N)  # no two cycles alike
