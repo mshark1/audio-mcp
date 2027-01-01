@@ -135,7 +135,7 @@ def band_levels_db(profile: SpectralProfile) -> dict:
     return {name: r(pow_db(p[(f >= lo) & (f < hi)].sum()), 1) for name, lo, hi in BANDS}
 
 
-def spectrum_stats(profile: SpectralProfile, duration: float) -> dict:
+def spectrum_stats(profile: SpectralProfile, duration: float, subtype: str = "") -> dict:
     f, p = profile.freqs, profile.power
     total = p.sum()
     if total <= 1e-14:
@@ -146,11 +146,22 @@ def spectrum_stats(profile: SpectralProfile, duration: float) -> dict:
     active = profile.frame_db > max(float(profile.frame_db.max()) - 50.0, -70.0)
     flatness = float(np.median(profile.flatness[active])) if active.any() else 0.0
 
-    pdb = pow_db(p)
-    smooth = ndimage.uniform_filter1d(pdb, 5)
-    above = np.flatnonzero(smooth > smooth.max() - 70.0)
+    # Measure bandwidth relative to the peak before applying the dB floor. Otherwise a quiet
+    # spectrum can put the -70 dB threshold below the floor and count even empty bins.
+    peak = p.max()
+    smooth = ndimage.uniform_filter1d(pow_db(p / peak), 5)
+    strongest = smooth.max()
+    cutoff = strongest - 70.0
+    if subtype == "PCM_16" and active.any():
+        # Rounding noise can fall inside the 70 dB window. Use the -120 dB per-bin floor
+        # only with active audio: near one quantization step it can leave just the DC bias.
+        floor = pow_db(POW_FLOOR / peak)
+        if floor < strongest:
+            cutoff = max(cutoff, floor)
+    above = np.flatnonzero(smooth > cutoff)
     upper = float(f[above[-1]]) if above.size else 0.0
 
+    pdb = pow_db(p)
     peaks, props = signal.find_peaks(pdb, prominence=10.0, distance=3)
     order = np.argsort(pdb[peaks])[::-1][:6]
     df = f[1] - f[0]
@@ -650,7 +661,7 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     rep["silence"] = silence_stats(audio.samples, audio.sr, audio.offset)
     if audio.channels == 2:
         rep["stereo"] = stereo_stats(audio.samples)
-    rep["spectrum"] = spectrum_stats(profile, audio.duration)
+    rep["spectrum"] = spectrum_stats(profile, audio.duration, audio.subtype)
     if pitch:
         rep["pitch"] = pitch_mod.summary(*pitch_mod.track(mono, audio.sr))
         if likely_polyphonic(rep["spectrum"].get("spectral_peaks", [])):
