@@ -480,6 +480,16 @@ def check_subtype(ext: str, subtype: str | None) -> str:
     return subtype.upper()
 
 
+def check_writable(path, overwrite: bool = False) -> Path:
+    """Resolve an output path, refusing folders and (unless overwrite) existing files. Call before slow work."""
+    p = resolve_path(path)
+    if p.is_dir():
+        raise AudioError(f"{p} is a folder. Pass a file path to write to.")
+    if p.exists() and not overwrite:
+        raise AudioError(f"{p} already exists. Choose another output path or pass overwrite=true.")
+    return p
+
+
 def save(
     samples: np.ndarray, sr: int, path, overwrite: bool = False, subtype: str | None = None
 ) -> tuple[Path, list[str]]:

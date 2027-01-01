@@ -30,9 +30,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `audio_compare`: band lines in `summary` end "(vs X for the whole file)" instead of "(vs X overall)". X is now the
   K-weighted level change with silence included, not the change in integrated loudness. If only one file has audible
   sound in its mono mix, one line says so instead. (#22)
+- `audio_view` no longer replaces an existing file at `save_to` unless the new optional parameter `overwrite` is true
+  (`--overwrite` on the command line). The tool is no longer marked read-only, because `save_to` writes a file.
+- `audio_batch_process` stops with an error, before writing anything, when two inputs would get the same output name or
+  an output would replace another input. Before, the later file silently replaced the earlier one. (#19, by @lord7a7)
+- `audio_batch_survey` and `audio_batch_process`: `pattern` can no longer contain `..` or an absolute path. Pass the
+  other folder as `target` instead.
+- `audio_analyze`: `silence` is now measured per channel, and a moment is silent only when every channel is. When
+  the channels carry unrelated hiss, `noise_floor_dbfs` reads about 3 dB higher than before. (#20, by @lord7a7)
+
+### Security
+- With `AUDIO_MCP_ALLOWED_DIRS` set, a batch `pattern` such as `../other/*` could reveal the names (not the contents) of
+  audio files outside the allowed folders.
 
 ### Fixed
 - `audio_analyze` no longer suggests a low-bitrate source for a clean synthesized bell with echo at 44.1 kHz. (#30)
+- `audio_analyze` no longer reports stereo audio as silent when its channels cancel each other out, or when a quiet sound
+  is in only one channel. (#20, by @lord7a7)
 - `audio_compare` listed bands in `summary` that had only changed because of silence, or that were far too faint to
   matter. It now lists a band when its balance with the rest changed and it is within 40 dB of the total in either
   file. `band_level_change_db` is unchanged. (#22)
