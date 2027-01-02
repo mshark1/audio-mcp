@@ -540,6 +540,52 @@ def edge_stats(audio: Audio) -> dict:
 # ---------------------------------------------------------------- issues
 
 
+def internal_faults(x: np.ndarray, sr: int, offset: float) -> list[dict]:
+    """Conservative mono checks. A smoothly joined cut may leave no detectable trace."""
+    context = max(3, round(0.002 * sr))
+    longest = round(0.05 * sr)
+    hits = {"click": [], "dropout": []}
+    for start in range(0, len(x), CHUNK):
+        # Overlap for context and complete gaps; only report starts owned by this block.
+        left = max(0, start - context)
+        block = x[left : start + CHUNK + longest + context]
+        lo = max(context, start - left)
+        hi = min(len(block) - context, start + CHUNK - left)
+        if hi <= lo:
+            continue
+        d = np.diff(block)
+        # A single-sample spike jumps out and back, unlike a step or clipped plateau.
+        a, b = d[lo - 1 : hi - 1], d[lo:hi]
+        jump = np.minimum(np.abs(a), np.abs(b))
+        candidates = (jump > 0.08) & (np.abs(a + b) < 0.1 * jump)
+        for i in np.flatnonzero(candidates) + lo:
+            if len(hits["click"]) >= 5:
+                break
+            if abs(block[i]) >= 0.999:
+                continue
+            near = max(np.abs(d[i - context : i - 1]).max(), np.abs(d[i + 1 : i + context]).max())
+            if jump[i - lo] > 6 * near:
+                hits["click"].append(r(offset + (left + i) / sr, 4))
+
+        # Require digital silence with active audio immediately on both sides.
+        edges = np.flatnonzero(np.diff(block == 0)) + 1
+        if block[0] == 0:
+            edges = edges[1:]
+        starts, ends = edges[::2][: len(edges) // 2], edges[1::2]
+        valid = (starts >= lo) & (starts < hi) & (ends + context <= len(block))
+        valid &= (ends - starts >= 0.003 * sr) & (ends - starts <= longest)
+        for i, j in zip(starts[valid], ends[valid]):
+            if len(hits["dropout"]) >= 5:
+                break
+            if min(np.mean(np.abs(block[i - context : i])), np.mean(np.abs(block[j : j + context]))) > 0.01:
+                hits["dropout"].append(r(offset + (left + i) / sr, 4))
+    return [
+        {"severity": "info", "message": f"Possible internal {kind} (up to 5): " + ", ".join(f"{t}s" for t in times)}
+        for kind, times in hits.items()
+        if times
+    ]
+
+
 def find_issues(rep: dict, profile: SpectralProfile) -> list[dict]:
     issues = []
 
@@ -675,7 +721,7 @@ def analyze_with_profile(audio: Audio, pitch: bool = True, rhythm: bool = True):
     if rhythm:
         rep["rhythm"] = rhythm_stats(mono, audio.sr, audio.offset)
     rep["edges"] = edge_stats(audio)
-    rep["issues"] = find_issues(rep, profile)
+    rep["issues"] = find_issues(rep, profile) + internal_faults(mono, audio.sr, audio.offset)
     return rep, profile
 
 
