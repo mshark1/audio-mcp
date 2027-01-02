@@ -105,7 +105,8 @@ def audio_view(
     overwrite: bool = False,
 ) -> Image:
     """Render a picture of the sound. kind: 'both' (waveform above spectrogram), 'waveform' or 'spectrogram'.
-    Spectrogram: time left to right, frequency bottom to top, brighter = louder. Horizontal lines are pitched
+    Spectrogram: time left to right, frequency bottom to top, brighter = louder. The default log scale is spaced like
+    musical pitch, labels every C, E and A, and keeps the notes of a chord apart. Horizontal lines are pitched
     tones/harmonics, vertical stripes are clicks/transients, diffuse haze is noise. Red dashed lines on the
     waveform mark 0 dBFS (clipping). Zoom with start/end; pitch_overlay draws the detected f0 in cyan.
     save_to optionally also writes the PNG to disk; an existing file is only replaced with overwrite=true."""
