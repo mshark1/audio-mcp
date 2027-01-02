@@ -21,7 +21,7 @@ from audio_mcp import process, server
 SNAPSHOT = Path(__file__).with_name("api_snapshot.json")
 SR = 44100
 # Needs a downloaded speech model, so only its parameters are checked. audio_view returns an image, which has no keys.
-NO_OUTPUT_KEYS = {"audio_transcribe", "audio_view"}
+NO_OUTPUT_KEYS = {"audio_transcribe", "audio_check_script", "audio_view"}
 
 
 def parameters(fn, skip=0):
