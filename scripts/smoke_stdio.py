@@ -118,6 +118,7 @@ async def main(scratch: Path, command: list[str]):
             await session.call_tool("audio_check_game_project", {"project_dir": str(scratch)}),
             "No project.godot",
         )
+        expect_clean_error("empty script", await session.call_tool("audio_check_script", {"clips": {}}), "1 to 50")
         expect_clean_error(
             "missing file",
             await session.call_tool("audio_analyze", {"path": str(scratch / "nope.wav")}),
