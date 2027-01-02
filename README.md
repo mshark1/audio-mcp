@@ -95,6 +95,7 @@ It can also describe sounds and transcribe melodies:
 | `audio_timeline` | Level and brightness over time. Streams the file, so it works on recordings of any length |
 | `audio_melody` | Single-line transcription: notes, timings, cents, compact text |
 | `audio_transcribe` | Speech to text with local Whisper: timed words, language, speaking rate, long pauses and **uncertain words** *(optional extra)* |
+| `audio_check_script` | Compare up to 50 voice clips with expected lines using the speech extra. Pass `clips` as a map from file paths to text. Check matches by ear. |
 | `audio_compare` | A/B summary, metric deltas, per-band dB changes, issues fixed or introduced, and a **null test** (identical? only a gain change? lightly changed?) |
 | `audio_process` | An ordered chain of edits written to a **new** file: gain, peak/LUFS normalize, true-peak limiter, compressor, noise reduction, RMS normalize, trim, fades, crop, pad, high/low-pass, peaking EQ, shelves, DC removal, polarity, mono/stereo, resample, reverse, seamless-loop crossfade, pause shortening, tape-style speed/pitch change, mix, append |
 | `audio_split` | Cuts one recording into separate, named files at quiet gaps or at exact times, with a dry run to preview the clips |

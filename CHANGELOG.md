@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **`audio_check_script`**: compare voice clips with expected lines and flag missing, extra or repeated words using the optional speech extra.
 - **`audio_split`**: cuts one recording into separate files, at quiet gaps (the threshold adapts to the background) or
   at exact `segments`. Clips can be named; if the number of names doesn't match, nothing is written and the error lists
   the clips found. `dry_run` previews. `cuts_into_sound` flags given times that would chop a sound.
