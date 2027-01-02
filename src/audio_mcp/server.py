@@ -8,7 +8,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import analysis, audio_io, batch, delivery, events, godot, pitch, synth
+from . import analysis, audio_io, batch, delivery, events, godot, pitch, script, synth
 from . import compare as compare_mod
 from . import process as process_mod
 from . import render as render_mod
@@ -166,6 +166,17 @@ def audio_transcribe(
     language: ISO code like "en" to skip detection. initial_prompt: names or jargon to help spelling.
     Use start/end to transcribe part of a long recording."""
     return transcribe_mod.transcribe(audio_io.load(path, start, end), model, language, word_timestamps, initial_prompt)
+
+
+@tool(annotations=READ_ONLY)
+def audio_check_script(
+    clips: dict[str, str], model: str = transcribe_mod.DEFAULT_MODEL, language: str | None = None
+) -> dict:
+    """Check 1–50 short voice clips against a script with local Whisper (speech extra).
+    Map each file path to its expected line (up to 1000 characters). Reports up to ten missing,
+    extra and repeated words per clip. Ignores case and punctuation, expands English integers
+    below one million. Check by ear even on a match. First use may download the model."""
+    return script.check_script(clips, model, language)
 
 
 @tool(annotations=READ_ONLY)
