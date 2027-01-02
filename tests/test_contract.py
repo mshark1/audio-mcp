@@ -300,3 +300,9 @@ def test_bad_survey_reference_fails_cleanly(tmp_path, reference, as_list):
     with pytest.raises(AudioError, match="not one of the 1 files surveyed.*x.wav") as e:
         server.audio_batch_survey([str(path)] if as_list else str(tmp_path), reference=reference)
     assert "Internal error" not in str(e.value)
+
+
+@pytest.mark.parametrize("clips", [{}, {"a.wav": "..."}, {"": "line"}, {"a.wav": "a" * 1001}])
+def test_invalid_script(clips):
+    with pytest.raises(AudioError, match="clip"):
+        server.audio_check_script(clips)
