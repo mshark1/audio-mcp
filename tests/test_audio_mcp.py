@@ -475,6 +475,7 @@ def test_mcp_tools_registered():
         "audio_melody",
         "audio_events",
         "audio_transcribe",
+        "audio_check_script",
         "audio_batch_survey",
         "audio_batch_process",
         "audio_compare",
