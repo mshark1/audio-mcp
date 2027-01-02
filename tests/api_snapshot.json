@@ -270,6 +270,13 @@
     "summary"
    ]
   },
+  "audio_check_script": {
+   "parameters": [
+    "clips: dict[str, str]",
+    "model: str = 'base'",
+    "language: str | None = None"
+   ]
+  },
   "audio_compare": {
    "parameters": [
     "path_a: str",
